@@ -147,6 +147,15 @@ except KeyboardInterrupt:
     exit(130)
 ```
 
+### Monitor the physical MEASURE button
+
+With the device in ambient mode and its ring set to LOW, run this example
+from the repository root after installing the library:
+
+```sh
+python -m examples.monitor_button
+```
+
 ## Contribution
 
 ### Development setup
