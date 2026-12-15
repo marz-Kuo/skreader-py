@@ -1,6 +1,6 @@
 # skreader
 
-Python library and command line tool for SEKONIC spectrometers remote control.
+Synchronous Python SDK for SEKONIC spectrometers, with HTTP service integration in progress.
 
 [![PyPI](https://img.shields.io/pypi/v/skreader)](https://pypi.org/project/skreader/)
 [![PyPI - Python Version](https://img.shields.io/pypi/pyversions/skreader)](https://pypi.org/project/skreader/)
@@ -11,24 +11,23 @@ Based on original C# SDK for Windows from SEKONIC.
 
 <img src="https://raw.githubusercontent.com/akares/skreader-py/main/doc/Sekonic-C-7000.jpg" width="640" alt="SEKONIC C-7000" />
 
-## Supported (tested) models
+## Protocol qualification
 
-- Sekonic C-700
-- Sekonic C-800
-- Sekonic C-800-U (US Version. Basically the same as C-800)
-- Sekonic C-7000 (supports extended measurement configuration: FOV and Exposure Time)
+The retained SDK originally supported C-700, C-800, C-800-U and C-7000.
+This branch qualifies each model and firmware separately for the new service.
+Current protocol evidence covers **C-7000 firmware 26 on Windows 11 using
+PyUSB/libusb-1.0**: ambient acquisition, configuration readback, 15 CRI values,
+401/81 spectral samples, TM-30 Rf/Rg and 16 hue bins, SSI-T/SSI-D and TLCI.
+SSI reference values and TLMF are decoded when their availability flags are set;
+the hardware capture has no selected references. Positive reference flags are
+covered with synthetic fixtures.
 
-## Supported (tested) platforms
+See [qualification notes](doc/C7000_QUALIFICATION.md) for evidence and limits.
+These checks verify protocol and decoding; light readings vary with the environment.
+C-800 qualification and the HTTP manager/routes are pending.
 
-- Darwin
-- Windows
-- Linux
-
-## Known limitations
-
-Currently **only ambient** measuring mode is supported.
-
-TM-30, SSI and TLCI measurements are available for Sekonic C-7000 with FW version > 25 but parsing of these fields is **not implemented yet**.
+Only ambient measurements are in scope. The original CLI was removed from this
+branch and remains available on `main`.
 
 ## Requirements and platform support
 
@@ -47,105 +46,31 @@ _If you use Mac or Windows and was using USB devices that needed custom driver, 
 ## Installation
 
 ```sh
-pip install skreader
+python -m pip install .
 ```
 
 ## Usage
 
-### Shell command
-
-Info command:
-
-```sh
-> skreader info
-Device: SEKONIC CORPORATION C-800 FW v12
-Model: C-800
-Firmware: 12
-Status: IDLE
-Remote: REMOTE_OFF
-Button: NONE LOW
-Ring: LOW
-```
-
-Measure command:
-
-```sh
-> skreader measure --help
-Usage: skreader measure [-h] [-l] [-a] [-s] [-i] [-c] [-t] [-x] [-u] [-d] [-r] [-1] [-5] [-v]
-
-Optional Arguments:
-  -h, --help            show this help message and exit
-  -l, --ldi             include the most interesting data for LDs
-  -a, --all             include all measurement data
-  -s, --simple          include all simple measurement data (excluding spectra and CRI)
-  -i, --illuminance     include illuminance values in Lux and foot-candle units
-  -c, --color-temperature
-                        include color temperature values in Kelvin and delta-uv units
-  -t, --tristimulus     include tristimulus values in XYZ color space
-  -x, --cie1931         include CIE1931 (x, y) chromaticity coordinates
-  -u, --cie1976         include CIE1976 (u', v') chromaticity coordinates
-  -d, --dwl             include dominant wavelength value
-  -r, --cri             include CRI (Ra, Ri) values
-  -1, --spectra1nm      include spectral data for 1nm wavelength
-  -5, --spectra5nm      include spectral data for 5nm wavelength
-  -v, --verbose         print more messages
-```
-
-Default output:
-
-```sh
-> skreader measure
-LUX: 179
-CCT: 5499
-CCT DeltaUv: 0.0021
-RA: 96.9
-R9: 91.2
-```
-
-Only illuminance is printed:
-
-```sh
-> skreader measure --illuminance
-LUX: 179
-Fc: 16.7
-```
-
-Combining options:
-
-```sh
-> skreader measure --illuminance --color-temperature --cie1931
-```
-
-Short version of previous command:
-
-```sh
-> skreader measure -icx
-```
-
 ### Library
 
 ```python
-import skreader
+from skreader import Sekonic
 
-# Create Sekonic handle (does nothing yet).
-sk = skreader.Sekonic()
-
-try:
-    # Run one measurement.
-    # Raises SekonicError if Sekonic device is not connected or not behaving.
-    # Use use_fake_data=True for testing without the device (False is default).
-    meas = sk.measure(use_fake_data=False)
-    print("Measurement result:", meas)  # lux=132 x=0.3178 y=0.3339 CCT=6205
-
-except skreader.SekonicError as e:
-    print("Sekonic error:", str(e))
-    exit(1)
-
-except KeyboardInterrupt:
-    print("\rInterrupted...")
-    sk.close() # Turn off remote control mode before unexpected exit.
-    exit(130)
+with Sekonic() as instrument:
+    meas = instrument.measure()
+    print(meas)
+    print("R15:", meas.ColorRenditionIndexes.Ri[14])
+    print("Rf:", meas.Extended.rf, "Rg:", meas.Extended.rg)
+    print("SSI-T:", meas.Extended.ssi_t, "TLCI:", meas.Extended.tlci)
 ```
+
+If multiple instruments match, explicitly select one with
+`Sekonic(location=(usb_bus, usb_address))`. Otherwise connection fails clearly.
+Closing releases USB resources even if leaving remote mode fails. Transport,
+command and malformed-payload errors remain distinguishable through the SDK's
+error causes. Acquisition errors take precedence over cleanup errors, which are
+logged. A single measurement uses a monotonic 30-second execution deadline;
+remote-release cleanup has a separate one-second budget.
 
 ### Monitor the physical MEASURE button
 
@@ -162,29 +87,24 @@ python -m examples.monitor_button
 
 As 3.9 is the minimum supported by the library version of Python, it is recommended to use it during development to avoid backward compatibility issues introduced by newer versions.
 
-`Poetry` is used for dependency management and virtual environment creation. It is recommended to use it for library development.
+Install the project and development tools from `pyproject.toml`:
 
 ```sh
-poetry env use 3.9
-poetry install
-poetry run ./skreader/cli.py
+conda activate sekonic
+python -m pip install -e ".[dev]"
+python -m pytest
+python -m mypy skreader
+python -m flake8 skreader
+python -m black --check skreader
+python -m isort --check-only skreader
 ```
 
-`Pytest` is used to run unittests.
-
-```sh
-poetry run pytest -v
-```
-
-`MyPy` and `Flake8` are used for linting.
-
-```sh
-poetry run mypy skreader
-poetry run flake8 skreader
-```
-
-`Black` is used for code formatting.\
-`isort` is used for sorting imports.
+Unit tests use saved device packets and mocks. Live hardware tests are opt-in:
+set `SKREADER_C7000_TEST=1`, `SKREADER_USB_BUS` and `SKREADER_USB_ADDRESS`, then run
+`python -m pytest tests/test_hardware.py`. The live check reads the current
+ambient configuration and performs one acquisition without changing field of
+view, exposure or shutter settings. Set ambient mode and the LOW ring locally
+before testing. Do not run a monitor or another USB client concurrently.
 
 ## License
 

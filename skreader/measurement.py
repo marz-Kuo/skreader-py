@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import NewType
 
 from .conv import FloatToStr, LuxFloatToStr, ParseDouble, ParseFloat
+from .extended import ExtendedResult
 
 
 @dataclass
@@ -70,10 +71,6 @@ PhotosyntheticPhotonFluxDensityValue = NewType(
 PeakWavelengthValue = NewType("PeakWavelengthValue", str)
 
 
-# TODO: Not implemented here but available for C-7000 FW > 25 extended data:
-# TM30, SSI, TLCI
-
-
 @dataclass(init=False)
 class MeasurementResult:
     """
@@ -97,12 +94,16 @@ class MeasurementResult:
     SpectralData_1nm: list[float]  # Spectral Data 380-780nm (1nm step)
     SpectralData_5nm: list[float]  # Spectral Data 380-780nm (5nm step)
     LimFlag: int  # 0 if no limits exceeded during measurement
+    Extended: ExtendedResult
 
     def __init__(self, data: bytes) -> None:
         if len(data) != 2380:
             raise ValueError(
                 f"Invalid measurement data size {len(data)} != 2380"
             )
+        if data[:5] != b"NRB@@":
+            raise ValueError("Invalid measurement packet identity")
+        self.Extended = ExtendedResult()
 
         # SKF_MEASURING_MODE.AMBIENT only!
         self.ColorTemperature = ColorTemperatureValue(
@@ -149,7 +150,7 @@ class MeasurementResult:
             Ra=FloatToStr(ParseFloat(data, 348), -100, 100, 1),
             Ri=[
                 FloatToStr(ParseFloat(data, 353 + i * 5), -100, 100, 1)
-                for i in range(14)
+                for i in range(15)
             ],
         )
 
@@ -161,19 +162,17 @@ class MeasurementResult:
         # Boundaries check
 
         self.PeakWavelength = PeakWavelengthValue("")
+        spectrum_5nm = [ParseFloat(data, 428 + i * 4) for i in range(81)]
+        spectrum_1nm = [ParseFloat(data, 753 + i * 4) for i in range(401)]
         if lux_under:
-            self.SpectralData_5nm = [0.0] * 80
-            self.SpectralData_1nm = [0.0] * 400
+            self.SpectralData_5nm = [0.0] * 81
+            self.SpectralData_1nm = [0.0] * 401
         elif lux_over:
-            self.SpectralData_5nm = [9999.9] * 80
-            self.SpectralData_1nm = [9999.9] * 400
+            self.SpectralData_5nm = [9999.9] * 81
+            self.SpectralData_1nm = [9999.9] * 401
         else:
-            self.SpectralData_5nm = [
-                ParseFloat(data, 428 + i * 4) for i in range(81)
-            ]
-            self.SpectralData_1nm = [
-                ParseFloat(data, 753 + i * 4) for i in range(401)
-            ]
+            self.SpectralData_5nm = spectrum_5nm
+            self.SpectralData_1nm = spectrum_1nm
             self.PeakWavelength = PeakWavelengthValue(
                 str(
                     380
@@ -198,7 +197,7 @@ class MeasurementResult:
             self.DWL.Wavelength = "Under"
             self.DWL.ExcitationPurity = "Under"
             self.ColorRenditionIndexes.Ra = "Under"
-            self.ColorRenditionIndexes.Ri = ["Under"] * 14
+            self.ColorRenditionIndexes.Ri = ["Under"] * 15
 
         if (
             self.ColorTemperature.Tcp == "Under"
@@ -206,7 +205,7 @@ class MeasurementResult:
         ):
             self.ColorTemperature.Delta_uv = self.ColorTemperature.Tcp
             self.ColorRenditionIndexes.Ra = self.ColorTemperature.Tcp
-            self.ColorRenditionIndexes.Ri = [self.ColorTemperature.Tcp] * 14
+            self.ColorRenditionIndexes.Ri = [self.ColorTemperature.Tcp] * 15
 
         if self.Tristimulus.X == "Under" or self.Tristimulus.X == "Over":
             self.PeakWavelength = PeakWavelengthValue(self.Tristimulus.X)

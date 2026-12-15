@@ -26,13 +26,15 @@ class TestUSBAdapter:
         with patch("usb.core.find") as mock_find:
             # Mock the usb.core.find call
             device = MagicMock()
-            mock_find.return_value = device
+            mock_find.return_value = [device]
 
             # Call the function
             result = get_usb_device(0x0123, 0x4567)
 
             # Verify the function called usb.core.find with correct parameters
-            mock_find.assert_called_once_with(idVendor=0x0123, idProduct=0x4567)
+            mock_find.assert_called_once_with(
+                find_all=True, idVendor=0x0123, idProduct=0x4567
+            )
             assert result == device
 
     def test_get_usb_out_endpoint_with_active_config(self) -> None:
@@ -88,7 +90,7 @@ class TestUSBAdapter:
         usb_write(endpoint, "TEST")
 
         # Verify endpoint.write was called with the command
-        endpoint.write.assert_called_once_with("TEST")
+        endpoint.write.assert_called_once_with("TEST", timeout=10000)
 
     def test_usb_read(self) -> None:
         """Test usb_read function."""

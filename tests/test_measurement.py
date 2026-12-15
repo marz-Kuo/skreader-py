@@ -2,6 +2,8 @@
 Tests for the MeasurementResult class.
 """
 
+import struct
+
 import pytest
 from typing import Dict
 
@@ -9,6 +11,44 @@ from skreader.measurement import MeasurementResult
 
 
 class TestMeasurementResult:
+    def test_cri_contains_r15(self, measurement_data: Dict[str, bytes]) -> None:
+        packet = measurement_data["normal"]
+        result = MeasurementResult(packet)
+        assert len(result.ColorRenditionIndexes.Ri) == 15
+        assert result.ColorRenditionIndexes.Ri[14] == (
+            f"{struct.unpack_from('>f', packet, 423)[0]:.1f}"
+        )
+
+    @pytest.mark.parametrize("lux", [0.0, 300000.0])
+    def test_limit_spectra_keep_fixed_size(
+        self, measurement_data: Dict[str, bytes], lux: float
+    ) -> None:
+        packet = bytearray(measurement_data["normal"])
+        struct.pack_into(">f", packet, 271, lux)
+        result = MeasurementResult(bytes(packet))
+        assert len(result.SpectralData_1nm) == 401
+        assert len(result.SpectralData_5nm) == 81
+        assert len(result.ColorRenditionIndexes.Ri) == 15
+
+    @pytest.mark.parametrize(
+        "offset", [50, 271, 281, 423, 428, 753, 2353, 2376]
+    )
+    def test_nonfinite_payload_is_rejected(
+        self, measurement_data: Dict[str, bytes], offset: int
+    ) -> None:
+        packet = bytearray(measurement_data["normal"])
+        format_code = ">d" if offset == 281 else ">f"
+        struct.pack_into(format_code, packet, offset, float("nan"))
+        with pytest.raises(ValueError, match="Non-finite"):
+            MeasurementResult(bytes(packet))
+
+    def test_foreign_packet_is_rejected(
+        self, measurement_data: Dict[str, bytes]
+    ) -> None:
+        packet = b"BAD@@" + measurement_data["normal"][5:]
+        with pytest.raises(ValueError, match="identity"):
+            MeasurementResult(packet)
+
     def test_measurement_result_initialization(
         self, measurement_data: Dict[str, bytes]
     ) -> None:

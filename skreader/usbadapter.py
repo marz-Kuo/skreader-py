@@ -4,38 +4,56 @@ USB driver interface.
 (to avoid pyusb specific calls spread through the main code)
 """
 
+import math
+import time
+from typing import Optional, Tuple
+
 import usb.util
-from usb import Device as _pyusbDevice
-from usb import Endpoint as _pyusbEndpoint
+from usb.core import Device as Device
+from usb.core import Endpoint as Endpoint
 from usb.core import NoBackendError as _pyusbNoBackendError
 from usb.core import USBError as _pyusbUSBError
 from usb.core import USBTimeoutError as _pyusbUSBTimeoutError
 
-
-class NoBackendError(_pyusbNoBackendError): ...
-
-
-class USBError(_pyusbUSBError): ...
-
-
-class USBTimeoutError(_pyusbUSBTimeoutError): ...
-
-
-class Device(_pyusbDevice): ...
-
-
-class Endpoint(_pyusbEndpoint): ...
+NoBackendError = _pyusbNoBackendError
+USBError = _pyusbUSBError
+USBTimeoutError = _pyusbUSBTimeoutError
 
 
 READ_BUF_LEN = 4160
 READ_TIMEOUT_MS = 10000
 
 
-def get_usb_device(vendor_id: int, product_id: int) -> Device:
-    return usb.core.find(
-        idVendor=vendor_id,
-        idProduct=product_id,
+def remaining_ms(deadline: Optional[float]) -> int:
+    if deadline is None:
+        return 10000
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Measurement execution deadline exceeded")
+    return max(1, math.ceil(remaining * 1000))
+
+
+def get_usb_device(
+    vendor_id: int,
+    product_id: int,
+    location: Optional[Tuple[int, int]] = None,
+) -> Optional[Device]:
+    instruments = list(
+        usb.core.find(
+            find_all=True,
+            idVendor=vendor_id,
+            idProduct=product_id,
+        )
     )
+    if location is not None:
+        instruments = [
+            instrument
+            for instrument in instruments
+            if (instrument.bus, instrument.address) == location
+        ]
+    if len(instruments) > 1:
+        raise USBError("Multiple instruments found; select a USB bus/address")
+    return instruments[0] if instruments else None
 
 
 def get_usb_out_endpoint(device: Device) -> Endpoint:
@@ -61,8 +79,10 @@ def get_usb_out_endpoint(device: Device) -> Endpoint:
     )
 
 
-def usb_write(out_endpoint: Endpoint, cmd: str) -> None:
-    out_endpoint.write(cmd)
+def usb_write(
+    out_endpoint: Endpoint, cmd: str, timeout: int = READ_TIMEOUT_MS
+) -> None:
+    out_endpoint.write(cmd, timeout=timeout)
 
 
 def usb_read(

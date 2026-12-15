@@ -32,6 +32,8 @@ def mock_device() -> Generator[MagicMock, None, None]:
         device_instance.fw_version = 27
         device_instance.found = True
         device_instance.is_connected = True
+        device_instance.meas_config = MeasConfig()
+        device_instance.deadline = None
 
         # Mock device info response for ready device
         device_instance.cmd_get_device_info.return_value = DeviceInfo(

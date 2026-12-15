@@ -161,6 +161,7 @@ class TestDevice:
         """Test run_cmd_or_error with a timeout during writing."""
         device = MagicMock()
         device.is_connected = True
+        device.deadline = None
         device.device = MagicMock()
         device.out_endpoint = MagicMock()
 
@@ -180,6 +181,7 @@ class TestDevice:
         """Test run_cmd_or_error with a USB error during writing."""
         device = MagicMock()
         device.is_connected = True
+        device.deadline = None
         device.device = MagicMock()
         device.out_endpoint = MagicMock()
 
@@ -200,6 +202,7 @@ class TestDevice:
         """Test run_cmd_or_error with a timeout during ACK read."""
         device = MagicMock()
         device.is_connected = True
+        device.deadline = None
         device.device = MagicMock()
         device.out_endpoint = MagicMock()
 
@@ -220,6 +223,7 @@ class TestDevice:
         """Test run_cmd_or_error with a USB error during ACK read."""
         device = MagicMock()
         device.is_connected = True
+        device.deadline = None
         device.device = MagicMock()
         device.out_endpoint = MagicMock()
 
@@ -241,6 +245,7 @@ class TestDevice:
         """Test run_cmd_or_error with a non-OK ACK response."""
         device = MagicMock()
         device.is_connected = True
+        device.deadline = None
         device.device = MagicMock()
         device.out_endpoint = MagicMock()
 
@@ -259,6 +264,7 @@ class TestDevice:
         """Test run_cmd_or_error with a timeout during data read."""
         device = MagicMock()
         device.is_connected = True
+        device.deadline = None
         device.device = MagicMock()
         device.out_endpoint = MagicMock()
 
@@ -282,6 +288,7 @@ class TestDevice:
         """Test run_cmd_or_error with a USB error during data read."""
         device = MagicMock()
         device.is_connected = True
+        device.deadline = None
         device.device = MagicMock()
         device.out_endpoint = MagicMock()
 
@@ -334,7 +341,7 @@ class TestDevice:
         """Test cmd_set_measurement_configuration for C-7000 device."""
         device = StubDevice()
         device.model_name = "C-7000"
-        device.fw_version = 26  # > 25
+        device.fw_version = 27  # Unqualified readback retains SDK writes
 
         # Configure with non-default values to ensure they're used in commands
         device.meas_config = MeasConfig(
@@ -427,35 +434,13 @@ class TestDevice:
             with pytest.raises(CommandError):
                 device.cmd_get_measuring_result()
 
-    def test_run_cmd_or_error_reconnect(self) -> None:
-        """Test run_cmd_or_error when device is not connected."""
-        # Skip calling the implementation entirely, just verify method behavior
-        device = Device.__new__(
-            Device
-        )  # Create an instance without calling __init__
-        device.is_connected = False
-        device.device = MagicMock()
-        device.out_endpoint = MagicMock()
-
-        # Mock the init_usb method by using patch.object instead of direct
-        # assignment
+    def test_closed_device_requires_explicit_reconnect(self) -> None:
+        device = StubDevice()
+        Device.close(device)
         with patch.object(device, "init_usb") as mock_init_usb:
-            # Call the run_cmd_or_error method on the instance
-            # The implementation will check if device.is_connected is False
-            # and call device.init_usb() if so
-            try:
-                with patch("skreader.device.usbadapter.usb_write"):
-                    with patch(
-                        "skreader.device.usbadapter.usb_read",
-                        return_value=bytes([6, 48]),
-                    ):
-                        device.run_cmd_or_error("TEST", "Test command")
-            except Exception:
-                # We might still get an exception due to incomplete mocking
-                pass
-
-            # If is_connected was False, init_usb should have been called
-            mock_init_usb.assert_called_once()
+            with pytest.raises(CommandError, match="reconnect explicitly"):
+                Device.run_cmd_or_error(device, "TEST", "Test command")
+            mock_init_usb.assert_not_called()
 
     def test_cmd_get_device_info_with_different_status(self) -> None:
         """Test cmd_get_device_info with different status values."""

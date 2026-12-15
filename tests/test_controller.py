@@ -153,8 +153,9 @@ class TestSekonic:
         with pytest.raises(SekonicError, match="Error setting up device"):
             sekonic.measure(use_fake_data=False)
 
-        # Remote mode off should not be called since setup failed
-        mock_device.cmd_set_remote_mode_off.assert_not_called()
+        mock_device.cmd_set_remote_mode_off.assert_called_once()
+        mock_device.close.assert_called_once()
+        assert sekonic.device is None
 
     def test_measure_command_error_during_measurement(
         self, mock_device: Any
@@ -244,8 +245,7 @@ class TestSekonic:
                 ):
                     sekonic.wait_until_ready()
 
-                # Remote mode should be turned off on timeout
-                mock_device.cmd_set_remote_mode_off.assert_called_once()
+                mock_device.cmd_set_remote_mode_off.assert_not_called()
 
     def test_wait_until_ready_ring_not_low(self, mock_device: Any) -> None:
         """Test wait_until_ready when ring is not in LOW position."""
@@ -266,8 +266,7 @@ class TestSekonic:
         ):
             sekonic.wait_until_ready()
 
-        # Remote mode should be turned off when error occurs
-        mock_device.cmd_set_remote_mode_off.assert_called_once()
+        mock_device.cmd_set_remote_mode_off.assert_not_called()
 
     def test_wait_until_ready_measuring_button_pressed(
         self, mock_device: Any
@@ -288,8 +287,7 @@ class TestSekonic:
         with pytest.raises(SekonicError, match="Measuring button is pressed"):
             sekonic.wait_until_ready()
 
-        # Remote mode should be turned off when error occurs
-        mock_device.cmd_set_remote_mode_off.assert_called_once()
+        mock_device.cmd_set_remote_mode_off.assert_not_called()
 
     def test_wait_until_ready_device_info_error(self, mock_device: Any) -> None:
         """Test wait_until_ready when cmd_get_device_info raises an error."""
@@ -377,33 +375,17 @@ class TestSekonic:
                 ):
                     sekonic.wait_measurement_result()
 
-                # Remote mode should be turned off on timeout
-                mock_device.cmd_set_remote_mode_off.assert_called_once()
+                mock_device.cmd_set_remote_mode_off.assert_not_called()
 
-    def test_wait_measurement_result_with_error_then_success(
+    def test_wait_measurement_result_reports_command_error(
         self, mock_device: Any
     ) -> None:
-        """
-        Test wait_measurement_result with initial device info error, then
-        success.
-        """
         sekonic = Sekonic()
         sekonic.device = mock_device
-
-        # Create a DeviceInfo-like object with idle status for the second call
-        idle_info = type("DeviceInfo", (), {"status": SKF_STATUS_DEVICE.IDLE})
-
-        # First call raises error, second call returns idle status
-        mock_device.cmd_get_device_info.side_effect = [
-            CommandError("Temporary error"),
-            idle_info,
-        ]
-
-        # Should ignore the error and continue waiting
-        sekonic.wait_measurement_result()
-
-        # Should have called get_device_info twice
-        assert mock_device.cmd_get_device_info.call_count == 2
+        mock_device.cmd_get_device_info.side_effect = CommandError("Read failed")
+        with pytest.raises(CommandError, match="Read failed"):
+            sekonic.wait_measurement_result()
+        assert mock_device.cmd_get_device_info.call_count == 1
 
     def test_wait_measurement_result_idle_out_meas(
         self, mock_device: Any
@@ -499,18 +481,17 @@ class TestSekonic:
             "Remote mode off error"
         )
 
-        # The function should complete successfully despite the
-        # cmd_set_remote_mode_off error
-        result = sekonic.measure(use_fake_data=False)
+        with pytest.raises(CommandError, match="Remote mode off error"):
+            sekonic.measure(use_fake_data=False)
 
         # Verify the expected commands were called
         mock_device.cmd_set_remote_mode_on.assert_called_once()
         mock_device.cmd_set_measurement_configuration.assert_called_once()
         mock_device.cmd_start_measuring.assert_called_once()
 
-        # The error in cmd_set_remote_mode_off is caught and ignored
         mock_device.cmd_set_remote_mode_off.assert_called_once()
-        assert isinstance(result, MeasurementResult)
+        mock_device.close.assert_called_once()
+        assert sekonic.device is None
 
     def test_close_with_command_error(self, mock_device: Any) -> None:
         """
@@ -524,8 +505,9 @@ class TestSekonic:
             "Remote mode off error"
         )
 
-        # Should not raise an exception
-        sekonic.close()
+        with pytest.raises(CommandError, match="Remote mode off error"):
+            sekonic.close()
+        assert sekonic.device is None
 
         # Verify the device close was still called
         mock_device.close.assert_called_once()
