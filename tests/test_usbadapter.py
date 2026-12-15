@@ -2,6 +2,7 @@
 Tests for the usbadapter module.
 """
 
+from array import array
 from unittest.mock import MagicMock, patch
 
 from skreader import usbadapter
@@ -107,6 +108,15 @@ class TestUSBAdapter:
         result = usb_read(device, 1000, 5000)
         device.read.assert_called_once_with(0x81, 1000, 5000)
         assert result == b"DATA"
+
+    def test_usb_read_converts_pyusb_array_to_bytes(self) -> None:
+        device = MagicMock()
+        device.read.return_value = array("B", [6, 48])
+
+        reply = usb_read(device)
+
+        assert isinstance(reply, bytes)
+        assert reply == b"\x06\x30"
 
     def test_dispose_resources(self) -> None:
         """Test dispose_resources function."""

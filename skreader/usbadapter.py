@@ -68,7 +68,7 @@ def usb_write(out_endpoint: Endpoint, cmd: str) -> None:
 def usb_read(
     device: Device, buf_len: int = READ_BUF_LEN, timeout: int = READ_TIMEOUT_MS
 ) -> bytes:
-    return device.read(0x81, buf_len, timeout)
+    return bytes(device.read(0x81, buf_len, timeout))
 
 
 def dispose_resources(device: Device) -> None:
