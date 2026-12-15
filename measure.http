@@ -1,0 +1,52 @@
+# Complete API collection for the skreader HTTP service.
+# Install the VS Code "REST Client" extension, start the service, and click
+# "Send Request" above a request.
+# python -m uvicorn skreader.service.app:app --host 127.0.0.1 --port 8080 --workers 1
+#
+# Measurement settings (integers):
+#   measuringMode   0=Ambient (flash measurements are not supported)
+#   fieldOfView     0=Deg2     1=Deg10
+#   exposureTime    0=Auto     1=Ms100     2=Sec1
+#   shutterSpeed    0..9 (retained but unused for ambient measurements)
+#   measuringMethod is ignored
+# C-800 firmware 13 requires fieldOfView=0 and exposureTime=0.
+# Set the meter to ambient mode and LOW before starting the service.
+#
+# Response envelope (these API handlers return HTTP 200):
+#   { "code": <code>, "message": "...", "data": ... }
+# Codes: 0 ok, 1 pending, 2 running, 3 unknown id, 4 queue full,
+#        -1 bad body, -2 measurement/service error, 539033602 device not connected.
+
+@baseUrl = http://localhost:8080
+
+### Get cached worker and device status
+GET {{baseUrl}}/status HTTP/1.1
+Accept: application/json
+
+### Submit an API-triggered measurement
+# @name submitMeasure
+POST {{baseUrl}}/measure HTTP/1.1
+Content-Type: application/json
+Accept: application/json
+
+{
+  "measuringMode": 0,
+  "fieldOfView": 0,
+  "exposureTime": 0,
+  "shutterSpeed": 1,
+  "measuringMethod": 0
+}
+
+### Poll the measurement submitted above
+# Uses the UUID from submitMeasure's successful { data: { id: "..." } } response.
+# Send repeatedly: code 1=pending, 2=running, 0=completed.
+# Measurement results expire after 180 seconds.
+GET {{baseUrl}}/measure/{{submitMeasure.response.body.$.data.id}} HTTP/1.1
+Accept: application/json
+
+### Get the next physical-button measurement
+# Each buffered success/error response consumes the oldest button result.
+# Send repeatedly to consume results in FIFO order.
+# code 1=waiting for a press, 2=measuring, 0=completed.
+GET {{baseUrl}}/button-measure HTTP/1.1
+Accept: application/json

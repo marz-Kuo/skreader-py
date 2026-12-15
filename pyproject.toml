@@ -63,6 +63,11 @@ strict_optional = false
 module = "skreader.usbadapter"
 disable_error_code = ["import-untyped", "no-any-return"]
 
+[[tool.mypy.overrides]]
+module = ["pydantic.*", "anyio.*"]
+# The installed dependency may use newer syntax than our Python 3.9 target.
+follow_imports = "skip"
+
 [tool.isort]
 color_output = true
 line_length = 80
