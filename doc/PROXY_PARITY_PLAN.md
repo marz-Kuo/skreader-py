@@ -1,6 +1,9 @@
 # Python service parity plan
 
-Status: proposal. The standalone button monitor is verified; service integration is pending.
+Status: partially implemented; see [CHANGELOG.md](CHANGELOG.md).
+C-7000 firmware 26 and C-800 firmware 13 protocol baselines are recorded in
+[C7000_QUALIFICATION.md](C7000_QUALIFICATION.md) and
+[C800_QUALIFICATION.md](C800_QUALIFICATION.md). Service integration is pending.
 
 ## Goal
 
@@ -82,8 +85,11 @@ deadline does not bound blocking USB calls.
 - If ambient mode cannot be read or set reliably, reject the request.
 
 Track capabilities by actual model and firmware. C-800/C-700 currently skip configuration writes;
-this does not prove those commands are unsupported. C-7000 controls need readback verification,
-and its extended results need firmware qualification. Verify C-800-U before sharing C-800 rules.
+this does not prove those commands are unsupported. C-800 firmware 13 now checks
+ambient mode with MMr and rejects non-default FOV/exposure requests; AGr/AMr
+returned NAK. C-7000 firmware 26 readback and NE, and C-800 firmware 13 NR/NE,
+have baseline evidence; broader settings and firmware qualification remain pending.
+Verify C-800-U before sharing C-800 rules.
 Do not send model-specific writes to unknown models or treat a timeout as evidence of an unsupported feature.
 Clear cached capabilities on reconnect. Select explicitly or fail clearly when multiple instruments match.
 

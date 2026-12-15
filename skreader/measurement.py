@@ -95,6 +95,7 @@ class MeasurementResult:
     SpectralData_5nm: list[float]  # Spectral Data 380-780nm (5nm step)
     LimFlag: int  # 0 if no limits exceeded during measurement
     Extended: ExtendedResult
+    CCi: str
 
     def __init__(self, data: bytes) -> None:
         if len(data) != 2380:
@@ -104,6 +105,7 @@ class MeasurementResult:
         if data[:5] != b"NRB@@":
             raise ValueError("Invalid measurement packet identity")
         self.Extended = ExtendedResult()
+        self.CCi = "N/A"
 
         # SKF_MEASURING_MODE.AMBIENT only!
         self.ColorTemperature = ColorTemperatureValue(

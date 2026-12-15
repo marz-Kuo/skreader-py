@@ -21,6 +21,7 @@ from .const import (
     SKF_STATUS_DEVICE,
     SKF_STATUS_RING,
 )
+from .conv import ParseFloat
 from .extended import ExtendedResult
 from .measurement import MeasurementResult
 from .usbadapter import remaining_ms
@@ -57,11 +58,14 @@ class Capabilities:
     has_ambient: bool = False
     has_config_readback: bool = False
     has_extended: bool = False
+    has_cci: bool = False
 
 
 def capabilities_for(model: str, firmware: int) -> Capabilities:
     if (model, firmware) == ("C-7000", 26):
         return Capabilities(True, True, True)
+    if (model, firmware) == ("C-800", 13):
+        return Capabilities(has_ambient=True, has_extended=True, has_cci=True)
     return Capabilities()
 
 
@@ -291,6 +295,9 @@ class Device:
 
     def cmd_set_measurement_configuration(self) -> None:
         self.has_valid_config = False
+        if (self.model_name, self.fw_version) == ("C-800", 13):
+            self.cmd_check_ambient_configuration()
+            return
         if self.model_name != "C-7000":
             return
 
@@ -338,6 +345,25 @@ class Device:
                     raise CommandError(f"{cmd} configuration readback mismatch")
             self.has_valid_config = True
 
+    def cmd_check_ambient_configuration(self) -> None:
+        self.has_valid_config = False
+        cfg = self.meas_config
+        if cfg.measuring_mode != SKF_MEASURING_MODE.AMBIENT:
+            raise CommandError("Only ambient measurements are supported")
+        if cfg.field_of_view != SKF_FIELD_OF_VIEW._2DEG:
+            raise CommandError(
+                f"fieldOfView is unverified on {self.model_name}"
+            )
+        if cfg.exposure_time != SKF_EXPOSURE_TIME.AUTO:
+            raise CommandError(
+                f"exposureTime is unverified on {self.model_name}"
+            )
+        if self.cmd_read_setting("MM") != SKF_MEASURING_MODE.AMBIENT.value:
+            raise CommandError(
+                f"Select ambient mode locally on {self.model_name}"
+            )
+        self.has_valid_config = True
+
     def cmd_read_setting(self, cmd: str) -> int:
         reply = self.run_cmd_or_error(cmd + "r", f"Read {cmd}")
         if (
@@ -355,7 +381,10 @@ class Device:
         data = self.run_cmd_or_error("NR", errmsg="cmd_get_measuring_result")
         try:
             meas = MeasurementResult(data)
-            if capabilities_for(self.model_name, self.fw_version).has_extended:
+            caps = capabilities_for(self.model_name, self.fw_version)
+            if caps.has_cci:
+                meas.CCi = f"{ParseFloat(data, 168):.1f}"
+            if caps.has_extended:
                 reply = self.run_cmd_or_error("NE", "Read extended result")
                 meas.Extended = ExtendedResult.parse(reply, meas)
             return meas

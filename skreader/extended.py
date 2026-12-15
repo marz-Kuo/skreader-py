@@ -1,4 +1,4 @@
-"""C-7000 extended results, qualified with firmware 26 NE captures."""
+"""Extended results qualified with C-7000 f26 and C-800 f13 NE captures."""
 
 from __future__ import annotations
 

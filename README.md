@@ -22,9 +22,17 @@ SSI reference values and TLMF are decoded when their availability flags are set;
 the hardware capture has no selected references. Positive reference flags are
 covered with synthetic fixtures.
 
-See [qualification notes](doc/C7000_QUALIFICATION.md) for evidence and limits.
+**C-800 firmware 13** now has an ambient NR/NE protocol baseline on the same
+Windows/PyUSB/libusb setup. Mode readback works; FOV/exposure read commands
+return NAK. Default placeholders preserve local settings, and non-default
+requests are rejected. One ambient NR/NE measurement is retained as the baseline.
+CCi is exposed as `meas.CCi` for this model/firmware, using the signed value from
+NR rounded to one decimal; the captured `-0.9` matches the meter's `0.9G`.
+
+See [C-7000 qualification](doc/C7000_QUALIFICATION.md) and
+[C-800 qualification](doc/C800_QUALIFICATION.md) for evidence and limits.
 These checks verify protocol and decoding; light readings vary with the environment.
-C-800 qualification and the HTTP manager/routes are pending.
+Further C-800 hardware qualification and the HTTP manager/routes are pending.
 
 Only ambient measurements are in scope. The original CLI was removed from this
 branch and remains available on `main`.
@@ -62,6 +70,7 @@ with Sekonic() as instrument:
     print("R15:", meas.ColorRenditionIndexes.Ri[14])
     print("Rf:", meas.Extended.rf, "Rg:", meas.Extended.rg)
     print("SSI-T:", meas.Extended.ssi_t, "TLCI:", meas.Extended.tlci)
+    print("CCi (C-800 f13):", meas.CCi)
 ```
 
 If multiple instruments match, explicitly select one with
@@ -100,10 +109,12 @@ python -m isort --check-only skreader
 ```
 
 Unit tests use saved device packets and mocks. Live hardware tests are opt-in:
-set `SKREADER_C7000_TEST=1`, `SKREADER_USB_BUS` and `SKREADER_USB_ADDRESS`, then run
+set `SKREADER_C7000_TEST=1` or `SKREADER_C800_TEST=1`, plus `SKREADER_USB_BUS`
+and `SKREADER_USB_ADDRESS`, then run
 `python -m pytest tests/test_hardware.py`. The live check reads the current
 ambient configuration and performs one acquisition without changing field of
-view, exposure or shutter settings. Set ambient mode and the LOW ring locally
+view, exposure or shutter settings. C-800 reads only the measuring mode.
+Set ambient mode and the LOW ring locally
 before testing. Do not run a monitor or another USB client concurrently.
 
 ## License

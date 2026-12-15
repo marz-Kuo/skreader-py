@@ -44,7 +44,8 @@ Flags are ASCII `0` or `1`. Missing reference values remain `---` in the SDK.
 Reference flags are zero in the capture; positive flags use synthetic regression
 fixtures, and need hardware qualification with selected references. No metric is
 calculated from other metrics. Unsupported model/firmware combinations return
-`N/A` without sending NE. Only C-7000 firmware 26 is currently qualified for NE.
+`N/A` without sending NE. This checkpoint qualifies C-7000 firmware 26 for NE;
+the subsequent C-800 firmware 13 baseline is in `C800_QUALIFICATION.md`.
 
 Tests cover packet identity, length, separators, all known availability flags,
 NaN/Infinity, CCT and illuminance limits, fixed array sizes and numeric rounding.
