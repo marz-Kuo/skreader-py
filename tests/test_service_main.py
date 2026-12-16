@@ -29,7 +29,15 @@ def test_normal_exit_stops_worker_and_uses_requested_address(
     def serve(application, **options):
         manager.start.assert_called_once()
         assert application.state.manager is manager
-        assert options == {"host": "0.0.0.0", "port": 8090, "workers": 1}
+        assert options == {
+            "host": "0.0.0.0",
+            "port": 8090,
+            "workers": 1,
+            "loop": "asyncio",
+            "http": "h11",
+            "ws": "none",
+            "lifespan": "on",
+        }
 
     server.side_effect = serve
     service.main()

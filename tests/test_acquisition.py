@@ -1,4 +1,4 @@
-"""Persistent SDK sessions obey the ambient acquisition sequence."""
+"""Persistent SDK sessions follow model-specific configuration rules."""
 
 from dataclasses import replace
 from unittest.mock import MagicMock, patch
@@ -28,7 +28,9 @@ def session(mock_device):
     return mock_device
 
 
-def test_configured_acquisition_starts_and_reads(session):
+@pytest.mark.parametrize("model", ["C-7000", "C-800"])
+def test_configured_acquisition_starts_and_reads(session, model):
+    session.model_name = model
     commands = MagicMock()
     commands.attach_mock(
         session.cmd_set_measurement_configuration,
@@ -44,14 +46,18 @@ def test_configured_acquisition_starts_and_reads(session):
         meas, finished = session.acquire(cfg, DEVICE_INFO)
     assert meas is session.cmd_get_measuring_result.return_value
     assert finished is DEVICE_INFO
-    session.cmd_set_measurement_configuration.assert_called_once_with(cfg)
     calls = [call[0] for call in commands.mock_calls]
-    assert calls == [
-        "cmd_set_measurement_configuration",
+    expected = [
         "cmd_start_measuring",
         "cmd_get_device_info",
         "cmd_get_measuring_result",
     ]
+    if model == "C-7000":
+        session.cmd_set_measurement_configuration.assert_called_once_with(cfg)
+        expected.insert(0, "cmd_set_measurement_configuration")
+    else:
+        session.cmd_set_measurement_configuration.assert_not_called()
+    assert calls == expected
 
 
 @pytest.mark.parametrize("model", ["C-7000", "C-800"])
@@ -59,18 +65,19 @@ def test_button_acquisition_preserves_configuration(session, model):
     session.model_name = model
     with patch("skreader.device.time.sleep"):
         session.acquire(None, DEVICE_INFO)
-    if model == "C-7000":
-        session.cmd_read_setting.assert_called_once_with("MM")
-    else:
-        session.cmd_read_setting.assert_not_called()
+    session.cmd_read_setting.assert_not_called()
     session.cmd_set_measurement_configuration.assert_not_called()
     session.cmd_start_measuring.assert_called_once()
 
 
-def test_button_already_measuring_does_not_restart(session):
+@pytest.mark.parametrize("model", ["C-7000", "C-800"])
+def test_button_already_measuring_does_not_restart(session, model):
+    session.model_name = model
     with patch("skreader.device.time.sleep"):
         session.acquire(None, copy_info(SKF_STATUS_DEVICE.BUSY_MEASURING))
     session.cmd_start_measuring.assert_not_called()
+    session.cmd_read_setting.assert_not_called()
+    session.cmd_set_measurement_configuration.assert_not_called()
     session.cmd_get_measuring_result.assert_called_once()
 
 
@@ -135,14 +142,14 @@ def copy_info(status):
 
 
 @pytest.mark.parametrize("mode", [1, 2])
-def test_flash_request_never_configures_or_starts(session, mode):
+def test_c7000_flash_config_is_forwarded_to_configuration(session, mode):
     session.model_name = "C-7000"
-    with pytest.raises(CommandError, match="ambient"):
-        session.acquire(
-            MeasConfig(measuring_mode=SKF_MEASURING_MODE(mode)), DEVICE_INFO
-        )
-    session.cmd_set_measurement_configuration.assert_not_called()
-    session.cmd_start_measuring.assert_not_called()
+    cfg = MeasConfig(measuring_mode=SKF_MEASURING_MODE(mode))
+    with patch("skreader.device.time.sleep"):
+        session.acquire(cfg, DEVICE_INFO)
+    session.cmd_set_measurement_configuration.assert_called_once_with(cfg)
+    session.cmd_start_measuring.assert_called_once()
+    session.cmd_get_measuring_result.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -160,15 +167,6 @@ def test_invalid_button_status_never_reads_result(session, status):
     session.cmd_get_measuring_result.assert_not_called()
 
 
-@pytest.mark.parametrize("mode", [1, 2, 9])
-def test_button_flash_configuration_never_starts(session, mode):
-    session.model_name = "C-7000"
-    session.cmd_read_setting.return_value = mode
-    with pytest.raises(CommandError, match="ambient"):
-        session.acquire(None, DEVICE_INFO)
-    session.cmd_start_measuring.assert_not_called()
-
-
 def test_high_ring_rejected_without_settings_changes(session):
     info = replace(DEVICE_INFO, ring=SKF_STATUS_RING.HIGH)
     with pytest.raises(CommandError, match="LOW"):
@@ -179,7 +177,8 @@ def test_high_ring_rejected_without_settings_changes(session):
     session.cmd_get_measuring_result.assert_not_called()
 
 
-def test_configuration_failure_prevents_start_and_read(session):
+def test_c7000_configuration_failure_prevents_start_and_read(session):
+    session.model_name = "C-7000"
     session.cmd_set_measurement_configuration.side_effect = CommandError(
         "configuration failed"
     )

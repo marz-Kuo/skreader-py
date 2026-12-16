@@ -36,7 +36,16 @@ def main() -> None:
     application = create_app(manager)
     try:
         manager.start()
-        uvicorn.run(application, host=args.host, port=args.port, workers=1)
+        uvicorn.run(
+            application,
+            host=args.host,
+            port=args.port,
+            workers=1,
+            loop="asyncio",
+            http="h11",
+            ws="none",
+            lifespan="on",
+        )
     finally:
         manager.stop()
 

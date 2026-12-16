@@ -27,6 +27,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+bundle = ["pyinstaller>=6.11,<7"]
 dev = [
     "fastapi[standard]>=0.115,<0.116",
     "black>=24.10,<25",

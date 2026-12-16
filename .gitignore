@@ -5,6 +5,7 @@
 .coverage
 poetry.lock
 dist/
+build/
 htmlcov/
 __pycache__/
 *.pyc

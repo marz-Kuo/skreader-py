@@ -21,6 +21,21 @@ Connect one meter, select ambient mode and set the ring to LOW. Close other USB 
 The service discovers the meter automatically and retries after disconnection; multiple meters cause discovery to fail.
 Stop with Ctrl+C to release USB. The service has no authentication; use it on a trusted network.
 
+## Standalone executable
+
+Build on the target OS and CPU architecture. On Windows:
+
+```powershell
+conda activate sekonic
+python -m pip install -e ".[bundle]"
+python -m PyInstaller --clean --noconfirm skreader.spec
+.\dist\skreader.exe --host 127.0.0.1 --port 8000
+```
+
+Distribute `dist/skreader.exe`; Python, FastAPI, Uvicorn and libusb are included.
+Target machines need a compatible USB driver and permissions, but no Python or Conda. Stop with Ctrl+C.
+The build uses Conda's libusb by default; set `SKREADER_LIBUSB` to a custom library's full path if needed.
+
 ## Model support
 
 | Model | Configuration |
