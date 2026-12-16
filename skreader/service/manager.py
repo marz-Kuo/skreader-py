@@ -112,6 +112,7 @@ class DeviceManager:
             job = Job(str(uuid.uuid4()), cfg)
             self._results[job.id] = Outcome(JobState.PENDING)
             self._queue.append(job)
+            print(f"[service] Measurement queued: {job.id}", flush=True)
             return job.id
 
     def result(self, job_id: str) -> Outcome:
@@ -171,16 +172,16 @@ class DeviceManager:
         try:
             instrument = Device()
         except EXPECTED_ERRORS as exc:
-            self._record_error(str(exc))
+            self._record_error(str(exc) or type(exc).__name__)
             self._disconnect()
             return False
         with self._lock:
             self._instrument = instrument
             self._connected = True
-        LOG.info(
-            "Device connected: %s, firmware %s",
-            instrument.model_name,
-            instrument.fw_version,
+        print(
+            f"[service] Device connected: {instrument.model_name}, "
+            f"firmware {instrument.fw_version}",
+            flush=True,
         )
         return True
 
@@ -192,7 +193,7 @@ class DeviceManager:
             instrument = self._instrument
             self._instrument = None
         if was_connected:
-            LOG.info("Device disconnected")
+            print("[service] Device disconnected", flush=True)
         if instrument is not None:
             try:
                 instrument.close()
@@ -236,6 +237,7 @@ class DeviceManager:
             return is_pressed
         with self._lock:
             self._button_running = True
+        print("[service] Button measurement started", flush=True)
         try:
             outcome = self._execute(None, info)
         except Exception:
@@ -251,6 +253,10 @@ class DeviceManager:
         else:
             with self._lock:
                 self._buttons.append(outcome)
+            print(
+                f"[service] Button measurement {outcome.state.value}",
+                flush=True,
+            )
         finally:
             with self._lock:
                 self._button_running = False
@@ -258,6 +264,7 @@ class DeviceManager:
 
     def _run(self) -> None:
         job = None
+        print("[service] Device worker started", flush=True)
         try:
             while not self._stop.is_set():
                 job = None
@@ -280,9 +287,17 @@ class DeviceManager:
                             continue
                         job = self._queue.popleft()
                         self._results[job.id] = Outcome(JobState.RUNNING)
+                    print(
+                        f"[service] Measurement started: {job.id}", flush=True
+                    )
                     outcome = self._execute(job.cfg, info)
                     with self._lock:
                         self._results[job.id] = outcome
+                    print(
+                        f"[service] Measurement {outcome.state.value}: "
+                        f"{job.id}",
+                        flush=True,
+                    )
                 except EXPECTED_ERRORS as exc:
                     self._record_error(str(exc))
                     self._disconnect()
@@ -304,3 +319,4 @@ class DeviceManager:
                     self._results[job.id] = outcome
         finally:
             self._disconnect()
+            print("[service] Device worker stopped", flush=True)

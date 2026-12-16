@@ -60,6 +60,7 @@ executable = EXE(
     analysis.datas,
     [],
     name="skreader",
+    icon=str(project_dir / "assets" / "skreader.ico"),
     console=True,
     upx=False,
 )

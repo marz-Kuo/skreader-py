@@ -39,6 +39,7 @@ def outcome_response(outcome: Outcome) -> dict[str, Any]:
     try:
         payload = measurement_json(outcome)
     except ValueError as exc:
+        print(f"[service] Measurement serialization failed: {exc}", flush=True)
         return envelope(ResponseCode.NO_RESULT, str(exc))
     return envelope(ResponseCode.OK, "ok", payload)
 
@@ -59,6 +60,10 @@ def create_app(
 
 
 async def validation_error(request: Request, exc: Exception) -> JSONResponse:
+    print(
+        f"[service] Invalid request: {request.method} {request.url.path}",
+        flush=True,
+    )
     return JSONResponse(
         envelope(
             ResponseCode.INVALID_REQUEST, "invalid request body: " + str(exc)
@@ -79,6 +84,7 @@ def submit(request: Request, body: Any = Body(default=None)) -> dict[str, Any]:
     try:
         cfg = RequestConfig.parse(body)
     except ValueError as exc:
+        print(f"[service] Measurement request rejected: {exc}", flush=True)
         return envelope(
             ResponseCode.INVALID_REQUEST, "invalid request body: " + str(exc)
         )
@@ -86,8 +92,10 @@ def submit(request: Request, body: Any = Body(default=None)) -> dict[str, Any]:
     try:
         job_id = manager.submit(cfg.sdk_config())
     except DeviceNotFoundError as exc:
+        print(f"[service] Measurement request rejected: {exc}", flush=True)
         return envelope(ResponseCode.NO_DEVICE, str(exc))
     except QueueFullError as exc:
+        print(f"[service] Measurement request rejected: {exc}", flush=True)
         return envelope(ResponseCode.QUEUE_FULL, str(exc))
     return envelope(ResponseCode.OK, "ok", {"id": job_id})
 

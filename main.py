@@ -28,7 +28,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Run the skreader HTTP service"
     )
-    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8080)
     args = parser.parse_args()
 

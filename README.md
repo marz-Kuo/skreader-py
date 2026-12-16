@@ -20,6 +20,8 @@ python main.py --host 127.0.0.1 --port 8000
 Connect one meter, select ambient mode and set the ring to LOW. Close other USB clients and run one service at a time.
 The service discovers the meter automatically and retries after disconnection; multiple meters cause discovery to fail.
 Stop with Ctrl+C to release USB. The service has no authentication; use it on a trusted network.
+The service prints device connections, worker activity and measurement progress to the console,
+including job IDs for HTTP measurements. Console output is also available in the standalone executable.
 
 ## Standalone executable
 
