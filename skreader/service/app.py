@@ -1,43 +1,52 @@
-"""Run with: uvicorn skreader.service.app:app --host 127.0.0.1 --port 8080."""
+"""HTTP routes for the worker owned by the service entry point."""
 
 import logging
-import os
-from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Optional, Tuple
+from enum import Enum
+from typing import Any, AsyncContextManager, Callable, Optional
 
-from fastapi import FastAPI, Request
+from fastapi import Body, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from .codec import NO_RESULT, RequestConfig, envelope
-from .instrument import Instrument
-from .manager import DeviceManager
+from skreader.device import DeviceNotFoundError
+
+from .codec import RequestConfig, measurement_json
+from .manager import DeviceManager, JobState, Outcome, QueueFullError
 
 
-def usb_location() -> Optional[Tuple[int, int]]:
-    bus = os.environ.get("SKREADER_USB_BUS")
-    address = os.environ.get("SKREADER_USB_ADDRESS")
-    if bus is None and address is None:
-        return None
-    if bus is None or address is None:
-        raise ValueError("Set both SKREADER_USB_BUS and SKREADER_USB_ADDRESS")
-    return int(bus), int(address)
+class ResponseCode(Enum):
+    OK = 0
+    PENDING = 1
+    RUNNING = 2
+    UNKNOWN_ID = 3
+    QUEUE_FULL = 4
+    INVALID_REQUEST = -1
+    NO_RESULT = -2
+    NO_DEVICE = 539033602
 
 
-def create_app(manager: Optional[DeviceManager] = None) -> FastAPI:
-    if manager is None:
-        location = usb_location()
-        manager = DeviceManager(lambda: Instrument(location))
+def envelope(
+    code: ResponseCode, message: str, payload: Any = None
+) -> dict[str, Any]:
+    return {"code": code.value, "message": message, "data": payload}
 
-    @asynccontextmanager
-    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-        assert manager is not None
-        try:
-            manager.start()
-            yield
-        finally:
-            manager.stop()
 
+def outcome_response(outcome: Outcome) -> dict[str, Any]:
+    if outcome.state in (JobState.PENDING, JobState.RUNNING):
+        return envelope(ResponseCode[outcome.state.name], outcome.state.value)
+    if outcome.state == JobState.FAILED:
+        return envelope(ResponseCode.NO_RESULT, outcome.error)
+    try:
+        payload = measurement_json(outcome)
+    except ValueError as exc:
+        return envelope(ResponseCode.NO_RESULT, str(exc))
+    return envelope(ResponseCode.OK, "ok", payload)
+
+
+def create_app(
+    manager: DeviceManager,
+    lifespan: Optional[Callable[[FastAPI], AsyncContextManager[None]]] = None,
+) -> FastAPI:
     application = FastAPI(lifespan=lifespan)
     application.state.manager = manager
     application.add_exception_handler(RequestValidationError, validation_error)
@@ -50,38 +59,53 @@ def create_app(manager: Optional[DeviceManager] = None) -> FastAPI:
 
 
 async def validation_error(request: Request, exc: Exception) -> JSONResponse:
-    return JSONResponse(envelope(-1, "invalid request body: " + str(exc)))
+    return JSONResponse(
+        envelope(
+            ResponseCode.INVALID_REQUEST, "invalid request body: " + str(exc)
+        )
+    )
 
 
 async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
     logging.getLogger(__name__).error(
         "Unexpected HTTP failure", exc_info=(type(exc), exc, exc.__traceback__)
     )
-    return JSONResponse(envelope(NO_RESULT, "internal service error"))
+    return JSONResponse(
+        envelope(ResponseCode.NO_RESULT, "internal service error")
+    )
 
 
-async def submit(request: Request) -> dict[str, Any]:
+def submit(request: Request, body: Any = Body(default=None)) -> dict[str, Any]:
     try:
-        cfg = RequestConfig.parse(await request.json())
+        cfg = RequestConfig.parse(body)
     except ValueError as exc:
-        return envelope(-1, "invalid request body: " + str(exc))
+        return envelope(
+            ResponseCode.INVALID_REQUEST, "invalid request body: " + str(exc)
+        )
     manager: DeviceManager = request.app.state.manager
-    return manager.submit(cfg)
+    try:
+        job_id = manager.submit(cfg.sdk_config())
+    except DeviceNotFoundError as exc:
+        return envelope(ResponseCode.NO_DEVICE, str(exc))
+    except QueueFullError as exc:
+        return envelope(ResponseCode.QUEUE_FULL, str(exc))
+    return envelope(ResponseCode.OK, "ok", {"id": job_id})
 
 
 def result(request: Request, job_id: str) -> dict[str, Any]:
     manager: DeviceManager = request.app.state.manager
-    return manager.result(job_id)
+    try:
+        outcome = manager.result(job_id)
+    except KeyError:
+        return envelope(ResponseCode.UNKNOWN_ID, "unknown measure id")
+    return outcome_response(outcome)
 
 
 def button_result(request: Request) -> dict[str, Any]:
     manager: DeviceManager = request.app.state.manager
-    return manager.button_result()
+    return outcome_response(manager.button_result())
 
 
 def status(request: Request) -> dict[str, Any]:
     manager: DeviceManager = request.app.state.manager
-    return envelope(0, "ok", manager.status())
-
-
-app = create_app()
+    return envelope(ResponseCode.OK, "ok", manager.status())

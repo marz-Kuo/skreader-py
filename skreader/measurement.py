@@ -6,69 +6,56 @@ Names are kept as close as possible to the original SDK.
 """
 
 from dataclasses import dataclass, field
-from typing import NewType
 
-from .conv import FloatToStr, LuxFloatToStr, ParseDouble, ParseFloat
+from .conv import ParseDouble, ParseFloat
 from .extended import ExtendedResult
 
 
 @dataclass
 class TristimulusValue:
-    X: str
-    Y: str
-    Z: str
+    X: float
+    Y: float
+    Z: float
 
 
 @dataclass
 class CIE1931Value:
-    x: str
-    y: str
-    z: str = field(init=False)
+    x: float
+    y: float
+    z: float = field(init=False)
 
     def __post_init__(self) -> None:
-        if self.x == "Under" or self.y == "Under":
-            self.z = "Under"
-        elif self.x == "Over" or self.y == "Over":
-            self.z = "Over"
-        else:
-            z = 1.0 - float(self.x) - float(self.y)
-            self.z = f"{z:.4f}"
+        self.z = 1.0 - self.x - self.y
 
 
 @dataclass
 class CIE1976Value:
-    ud: str
-    vd: str
+    ud: float
+    vd: float
 
 
 @dataclass
 class ColorRenditionIndexesValue:
-    Ra: str
-    Ri: list[str]
+    Ra: float
+    Ri: list[float]
 
 
 @dataclass
 class IlluminanceValue:
-    Lux: str
-    FootCandle: str
+    Lux: float
+    FootCandle: float
 
 
 @dataclass
 class DominantWavelengthValue:
-    Wavelength: str
-    ExcitationPurity: str
+    Wavelength: float
+    ExcitationPurity: float
 
 
 @dataclass
 class ColorTemperatureValue:
-    Tcp: str
-    Delta_uv: str
-
-
-PhotosyntheticPhotonFluxDensityValue = NewType(
-    "PhotosyntheticPhotonFluxDensityValue", str
-)
-PeakWavelengthValue = NewType("PeakWavelengthValue", str)
+    Tcp: float
+    Delta_uv: float
 
 
 @dataclass(init=False)
@@ -87,138 +74,77 @@ class MeasurementResult:
     ColorRenditionIndexes: ColorRenditionIndexesValue  # Color Rendition Indexes
     Illuminance: IlluminanceValue  # Illuminance (LUX)
     DWL: DominantWavelengthValue  # Dominant Wavelength
-    PPFD: (
-        PhotosyntheticPhotonFluxDensityValue  # PhotosyntheticPhotonFluxDensity
-    )
-    PeakWavelength: PeakWavelengthValue  # Peak Wavelength
+    PPFD: float
+    PeakWavelength: float
     SpectralData_1nm: list[float]  # Spectral Data 380-780nm (1nm step)
     SpectralData_5nm: list[float]  # Spectral Data 380-780nm (5nm step)
-    LimFlag: int  # 0 if no limits exceeded during measurement
+    LimFlag: int  # SDK illuminance range indicator; readings stay unchanged.
     Extended: ExtendedResult
-    CCi: str
+    CCi: float
 
-    def __init__(self, data: bytes) -> None:
-        if len(data) != 2380:
+    def __init__(self, packet: bytes) -> None:
+        if len(packet) != 2380:
             raise ValueError(
-                f"Invalid measurement data size {len(data)} != 2380"
+                f"Invalid measurement data size {len(packet)} != 2380"
             )
-        if data[:5] != b"NRB@@":
+        if packet[:5] != b"NRB@@":
             raise ValueError("Invalid measurement packet identity")
         self.Extended = ExtendedResult()
-        self.CCi = "N/A"
-
-        # SKF_MEASURING_MODE.AMBIENT only!
+        self.CCi = ParseFloat(packet, 168)
         self.ColorTemperature = ColorTemperatureValue(
-            Tcp=FloatToStr(ParseFloat(data, 50), 1563, 100000, 0),
-            Delta_uv=FloatToStr(ParseFloat(data, 55), -0.1, 0.1, 4),
+            Tcp=ParseFloat(packet, 50),
+            Delta_uv=ParseFloat(packet, 55),
         )
-        # Limit the CCT value (SK C-800 returns Tcp=50000 value instead of
-        # "Over" as C-7000 does)
-        if self.ColorTemperature.Delta_uv in ["Under", "Over"]:
-            self.ColorTemperature.Tcp = self.ColorTemperature.Delta_uv
 
-        # SKF_MEASURING_MODE.AMBIENT only!
         self.Illuminance = IlluminanceValue(
-            Lux=LuxFloatToStr(ParseFloat(data, 271), 100, 200000),
-            FootCandle=LuxFloatToStr(
-                ParseFloat(data, 276),
-                0.093000002205371857,
-                18580.607421875,
-            ),
+            Lux=ParseFloat(packet, 271),
+            FootCandle=ParseFloat(packet, 276),
         )
 
         self.Tristimulus = TristimulusValue(
-            X=FloatToStr(ParseDouble(data, 281), 0, 1000000, 4),
-            Y=FloatToStr(ParseDouble(data, 290), 0, 1000000, 4),
-            Z=FloatToStr(ParseDouble(data, 299), 0, 1000000, 4),
+            X=ParseDouble(packet, 281),
+            Y=ParseDouble(packet, 290),
+            Z=ParseDouble(packet, 299),
         )
 
         self.CIE1931 = CIE1931Value(
-            x=FloatToStr(ParseFloat(data, 308), 0, 1, 4),
-            y=FloatToStr(ParseFloat(data, 313), 0, 1, 4),
+            x=ParseFloat(packet, 308),
+            y=ParseFloat(packet, 313),
         )
 
         self.CIE1976 = CIE1976Value(
-            ud=FloatToStr(ParseFloat(data, 328), 0, 1, 4),
-            vd=FloatToStr(ParseFloat(data, 333), 0, 1, 4),
+            ud=ParseFloat(packet, 328),
+            vd=ParseFloat(packet, 333),
         )
 
         self.DWL = DominantWavelengthValue(
-            Wavelength=FloatToStr(ParseFloat(data, 338), -780, 780, 0),
-            ExcitationPurity=FloatToStr(ParseFloat(data, 343), 0, 100, 1),
+            Wavelength=ParseFloat(packet, 338),
+            ExcitationPurity=ParseFloat(packet, 343),
         )
 
         self.ColorRenditionIndexes = ColorRenditionIndexesValue(
-            Ra=FloatToStr(ParseFloat(data, 348), -100, 100, 1),
-            Ri=[
-                FloatToStr(ParseFloat(data, 353 + i * 5), -100, 100, 1)
-                for i in range(15)
-            ],
+            Ra=ParseFloat(packet, 348),
+            Ri=[ParseFloat(packet, 353 + i * 5) for i in range(15)],
         )
 
-        lux_under, lux_over = (
-            self.Illuminance.Lux == "Under",
-            self.Illuminance.Lux == "Over",
-        )
-
-        # Boundaries check
-
-        self.PeakWavelength = PeakWavelengthValue("")
-        spectrum_5nm = [ParseFloat(data, 428 + i * 4) for i in range(81)]
-        spectrum_1nm = [ParseFloat(data, 753 + i * 4) for i in range(401)]
-        if lux_under:
-            self.SpectralData_5nm = [0.0] * 81
-            self.SpectralData_1nm = [0.0] * 401
-        elif lux_over:
-            self.SpectralData_5nm = [9999.9] * 81
-            self.SpectralData_1nm = [9999.9] * 401
-        else:
-            self.SpectralData_5nm = spectrum_5nm
-            self.SpectralData_1nm = spectrum_1nm
-            self.PeakWavelength = PeakWavelengthValue(
-                str(
-                    380
-                    + self.SpectralData_1nm.index(max(self.SpectralData_1nm))
-                )
-            )
-
-        self.PPFD = PhotosyntheticPhotonFluxDensityValue(
-            FloatToStr(ParseFloat(data, 2376), 0, 9999.9, 1)
-        )
-
-        # Boundaries extra check
-
-        if not lux_under and not lux_over and float(self.Illuminance.Lux) < 5:
-            self.ColorTemperature.Tcp = "Under"
-            self.ColorTemperature.Delta_uv = "Under"
-            self.CIE1931.x = "Under"
-            self.CIE1931.y = "Under"
-            self.CIE1931.z = "Under"
-            self.CIE1976.ud = "Under"
-            self.CIE1976.vd = "Under"
-            self.DWL.Wavelength = "Under"
-            self.DWL.ExcitationPurity = "Under"
-            self.ColorRenditionIndexes.Ra = "Under"
-            self.ColorRenditionIndexes.Ri = ["Under"] * 15
-
-        if (
-            self.ColorTemperature.Tcp == "Under"
-            or self.ColorTemperature.Tcp == "Over"
-        ):
-            self.ColorTemperature.Delta_uv = self.ColorTemperature.Tcp
-            self.ColorRenditionIndexes.Ra = self.ColorTemperature.Tcp
-            self.ColorRenditionIndexes.Ri = [self.ColorTemperature.Tcp] * 15
-
-        if self.Tristimulus.X == "Under" or self.Tristimulus.X == "Over":
-            self.PeakWavelength = PeakWavelengthValue(self.Tristimulus.X)
-
+        self.PPFD = ParseFloat(packet, 2376)
+        self._parse_spectra(packet)
         self.LimFlag = 0
-        if lux_under:
+        if self.Illuminance.Lux < 100:
             self.LimFlag = 1
-        elif lux_over:
+        elif self.Illuminance.Lux > 200000:
             self.LimFlag = 2
-        elif float(self.Illuminance.Lux) < 5:
-            self.LimFlag = 3
+
+    def _parse_spectra(self, packet: bytes) -> None:
+        self.SpectralData_5nm = [
+            ParseFloat(packet, 428 + i * 4) for i in range(81)
+        ]
+        self.SpectralData_1nm = [
+            ParseFloat(packet, 753 + i * 4) for i in range(401)
+        ]
+        self.PeakWavelength = float(
+            380 + self.SpectralData_1nm.index(max(self.SpectralData_1nm))
+        )
 
     def __str__(self) -> str:
         return (

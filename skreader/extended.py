@@ -3,12 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
 
-from .conv import FloatToStr, ParseFloat
-
-if TYPE_CHECKING:
-    from .measurement import MeasurementResult
+from .conv import ParseFloat
 
 
 @dataclass(frozen=True)
@@ -21,27 +17,27 @@ class HueBin:
 
 @dataclass
 class ExtendedResult:
-    rf: str = "N/A"
-    rg: str = "N/A"
+    rf: float = 0.0
+    rg: float = 0.0
     hue_bins: list[HueBin] = field(
         default_factory=lambda: [HueBin() for _ in range(16)]
     )
-    ssi_t: str = "N/A"
-    ssi_d: str = "N/A"
-    ssi_1: str = "N/A"
-    ssi_2: str = "N/A"
-    tlci: str = "N/A"
-    tlmf: str = "N/A"
+    ssi_t: float = 0.0
+    ssi_d: float = 0.0
+    ssi_1: float = 0.0
+    ssi_2: float = 0.0
+    tlci: float = 0.0
+    tlmf: float = 0.0
     has_ssi_1: bool = False
     has_ssi_2: bool = False
     has_tlmf: bool = False
 
     @classmethod
-    def parse(cls, packet: bytes, meas: MeasurementResult) -> ExtendedResult:
+    def parse(cls, packet: bytes) -> ExtendedResult:
         validate_packet(packet)
-        extended = cls(
-            rf=FloatToStr(ParseFloat(packet, 5), 0, 100, 0),
-            rg=FloatToStr(ParseFloat(packet, 10), 0, 200, 0),
+        return cls(
+            rf=ParseFloat(packet, 5),
+            rg=ParseFloat(packet, 10),
             hue_bins=[
                 HueBin(
                     ParseFloat(packet, 15 + i * 20),
@@ -51,55 +47,16 @@ class ExtendedResult:
                 )
                 for i in range(16)
             ],
-            ssi_t=FloatToStr(ParseFloat(packet, 335), 0, 100, 0),
-            ssi_d=FloatToStr(ParseFloat(packet, 340), 0, 100, 0),
-            ssi_1=reference_value(packet, 345),
-            ssi_2=reference_value(packet, 352),
-            tlci=FloatToStr(ParseFloat(packet, 359), 0, 100, 0),
-            tlmf=reference_value(packet, 364),
+            ssi_t=ParseFloat(packet, 335),
+            ssi_d=ParseFloat(packet, 340),
+            ssi_1=ParseFloat(packet, 347),
+            ssi_2=ParseFloat(packet, 354),
+            tlci=ParseFloat(packet, 359),
+            tlmf=ParseFloat(packet, 366),
             has_ssi_1=packet[345] == ord("1"),
             has_ssi_2=packet[352] == ord("1"),
             has_tlmf=packet[364] == ord("1"),
         )
-        extended.apply_limits(meas)
-        return extended
-
-    def apply_limits(self, meas: MeasurementResult) -> None:
-        if meas.LimFlag:
-            warning = "Under"
-            if meas.LimFlag == 2:
-                warning = "Over"
-            self.rf = self.rg = self.ssi_t = self.ssi_d = self.tlci = warning
-            self.hue_bins = [HueBin() for _ in range(16)]
-            if self.has_ssi_1:
-                self.ssi_1 = warning
-            if self.has_ssi_2:
-                self.ssi_2 = warning
-            if self.has_tlmf:
-                self.tlmf = warning
-            return
-
-        cct = meas.ColorTemperature.Tcp
-        tm30_warning = cct_warning(cct, (1563, 20000))
-        if tm30_warning:
-            self.rf = self.rg = tm30_warning
-            self.hue_bins = [HueBin() for _ in range(16)]
-        ssi_warning = cct_warning(cct, (1563, 100000))
-        if ssi_warning:
-            self.ssi_t = self.ssi_d = ssi_warning
-        tlci_warning = cct_warning(cct, (1600, 16000))
-        if tlci_warning:
-            self.tlci = tlci_warning
-
-
-def cct_warning(cct: str, bounds: tuple[int, int]) -> str:
-    if cct in ("Under", "Over"):
-        return cct
-    if float(cct) < bounds[0]:
-        return "Under"
-    if float(cct) > bounds[1]:
-        return "Over"
-    return ""
 
 
 def validate_packet(packet: bytes) -> None:
@@ -115,9 +72,3 @@ def validate_packet(packet: bytes) -> None:
             raise ValueError(f"Invalid extended availability flag at {pos}")
         if packet[pos + 1] != ord(","):
             raise ValueError(f"Invalid extended flag separator at {pos + 1}")
-
-
-def reference_value(packet: bytes, flag_pos: int) -> str:
-    if packet[flag_pos] == ord("0"):
-        return "---"
-    return FloatToStr(ParseFloat(packet, flag_pos + 2), 0, 100, 0)

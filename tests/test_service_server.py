@@ -1,4 +1,4 @@
-"""Exercise Uvicorn's real port-binding failure and lifespan cleanup."""
+"""Exercise Uvicorn's real port-binding failure and entry point cleanup."""
 
 import json
 import socket
@@ -14,22 +14,31 @@ def test_occupied_port_stops_the_device_worker(tmp_path):
         import json
         import sys
         from pathlib import Path
-        from unittest.mock import MagicMock
-        import uvicorn
-        from skreader.service.app import create_app
+        from unittest.mock import MagicMock, patch
+        import main as service
+        from skreader import Device
         from skreader.service.manager import DeviceManager
-        from tests.test_service_codec import CONTEXT
+        from tests.device_testing import DEVICE_INFO
+
+        checkpoint = Path(sys.argv[1])
 
         class ObservedManager(DeviceManager):
             def stop(self):
                 super().stop()
-                Path(sys.argv[1]).write_text(json.dumps(self.status()))
+                checkpoint.write_text(json.dumps(self.status()))
 
-        instrument = MagicMock()
-        instrument.connect.return_value = {}
-        instrument.poll.return_value = CONTEXT.info
-        manager = ObservedManager(lambda: instrument)
-        uvicorn.run(create_app(manager), host="127.0.0.1", port=int(sys.argv[2]))
+        instrument = MagicMock(spec=Device)
+        instrument.model_name = "C-800"
+        instrument.fw_version = 13
+        instrument.cmd_get_device_info.return_value = DEVICE_INFO
+        manager = ObservedManager()
+        port = sys.argv[2]
+        with (
+            patch("skreader.service.manager.Device", return_value=instrument),
+            patch.object(service, "DeviceManager", return_value=manager),
+            patch.object(sys, "argv", ["main.py", "--port", port]),
+        ):
+            service.main()
         """
     )
     with socket.socket() as occupied:
@@ -50,6 +59,5 @@ def test_occupied_port_stops_the_device_worker(tmp_path):
     assert process.returncode != 0
     assert checkpoint.exists(), process.stderr
     status = json.loads(checkpoint.read_text())
-    assert status["state"] == "stopped"
     assert status["connected"] is False
     assert status["workerAlive"] is False

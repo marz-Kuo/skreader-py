@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Sequence
 
 from skreader.const import (
     SKF_EXPOSURE_TIME,
@@ -14,11 +14,9 @@ from skreader.const import (
     SKF_STATUS_DEVICE,
     SKF_STATUS_RING,
 )
-from skreader.device import DeviceInfo, MeasConfig
-from skreader.measurement import MeasurementResult
+from skreader.device import MeasConfig
 
-NO_DEVICE = 539033602
-NO_RESULT = -2
+from .manager import Outcome
 
 STATUS_TEXT = {
     SKF_STATUS_DEVICE.IDLE: "Idle",
@@ -43,10 +41,6 @@ BUTTON_TEXT = {
     SKF_STATUS_BUTTON.MENU: "Button: Menu Pressed",
     SKF_STATUS_BUTTON.PANEL: "Button: Panel Touch",
 }
-
-
-def envelope(code: int, message: str, payload: Any = None) -> dict[str, Any]:
-    return {"code": code, "message": message, "data": payload}
 
 
 @dataclass(frozen=True)
@@ -83,42 +77,31 @@ class RequestConfig:
         )
 
 
-@dataclass(frozen=True)
-class ResultContext:
-    model: str
-    firmware: int
-    info: DeviceInfo
-    timestamp: int
-
-
-def number(value: str | float) -> float:
-    if value in ("Under", "Over", "N/A", "---", ""):
-        return 0.0
+def number(value: float) -> float:
     numeric = float(value)
     if not math.isfinite(numeric):
         raise ValueError("Non-finite measurement value")
     return numeric
 
 
-def numbers(values: list[float] | list[str], length: int) -> list[float]:
+def numbers(values: Sequence[float], length: int) -> list[float]:
     if len(values) != length:
         raise ValueError(f"Expected {length} measurement values")
     return [number(value) for value in values]
 
 
-def measurement_json(
-    meas: MeasurementResult, context: ResultContext
-) -> dict[str, Any]:
+def measurement_json(outcome: Outcome) -> dict[str, Any]:
+    meas = outcome.measurement
     extended = meas.Extended
     if len(extended.hue_bins) != 16:
         raise ValueError("Expected 16 hue bins")
     return {
-        "model": context.model,
-        "firmware": str(context.firmware),
-        "status": STATUS_TEXT[context.info.status],
-        "ring": RING_TEXT[context.info.ring],
-        "button": BUTTON_TEXT[context.info.button],
-        "timestamp": context.timestamp,
+        "model": outcome.model,
+        "firmware": str(outcome.firmware),
+        "status": STATUS_TEXT[outcome.info.status],
+        "ring": RING_TEXT[outcome.info.ring],
+        "button": BUTTON_TEXT[outcome.info.button],
+        "timestamp": outcome.finished_at,
         "resultValid": True,
         "limFlag": meas.LimFlag,
         "cci": number(meas.CCi),

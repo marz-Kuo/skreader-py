@@ -4,9 +4,7 @@ USB driver interface.
 (to avoid pyusb specific calls spread through the main code)
 """
 
-import math
-import time
-from typing import Optional, Tuple
+from typing import Optional
 
 import usb.util
 from usb.core import Device as Device
@@ -21,22 +19,13 @@ USBTimeoutError = _pyusbUSBTimeoutError
 
 
 READ_BUF_LEN = 4160
-READ_TIMEOUT_MS = 10000
-
-
-def remaining_ms(deadline: Optional[float]) -> int:
-    if deadline is None:
-        return 10000
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise TimeoutError("Measurement execution deadline exceeded")
-    return max(1, math.ceil(remaining * 1000))
+READ_TIMEOUT_MS = 1000
+WRITE_TIMEOUT_MS = 1000
 
 
 def get_usb_device(
     vendor_id: int,
     product_id: int,
-    location: Optional[Tuple[int, int]] = None,
 ) -> Optional[Device]:
     instruments = list(
         usb.core.find(
@@ -45,14 +34,8 @@ def get_usb_device(
             idProduct=product_id,
         )
     )
-    if location is not None:
-        instruments = [
-            instrument
-            for instrument in instruments
-            if (instrument.bus, instrument.address) == location
-        ]
     if len(instruments) > 1:
-        raise USBError("Multiple instruments found; select a USB bus/address")
+        raise USBError("Multiple instruments found; connect only one meter")
     return instruments[0] if instruments else None
 
 
@@ -79,16 +62,12 @@ def get_usb_out_endpoint(device: Device) -> Endpoint:
     )
 
 
-def usb_write(
-    out_endpoint: Endpoint, cmd: str, timeout: int = READ_TIMEOUT_MS
-) -> None:
-    out_endpoint.write(cmd, timeout=timeout)
+def usb_write(out_endpoint: Endpoint, cmd: str) -> None:
+    out_endpoint.write(cmd, timeout=WRITE_TIMEOUT_MS)
 
 
-def usb_read(
-    device: Device, buf_len: int = READ_BUF_LEN, timeout: int = READ_TIMEOUT_MS
-) -> bytes:
-    return bytes(device.read(0x81, buf_len, timeout))
+def usb_read(device: Device, buf_len: int = READ_BUF_LEN) -> bytes:
+    return bytes(device.read(0x81, buf_len, READ_TIMEOUT_MS))
 
 
 def dispose_resources(device: Device) -> None:

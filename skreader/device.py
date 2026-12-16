@@ -1,14 +1,16 @@
 """
-Seconic USB device handler class.
+SEKONIC USB sessions and ambient measurement acquisition.
 
 Based on original C-7000 SDK from Sekonic.
 """
+
+from __future__ import annotations
 
 import logging
 import time
 from dataclasses import dataclass
 from types import TracebackType
-from typing import Optional, Tuple, Type
+from typing import Optional, Type
 
 from . import usbadapter
 from .const import (
@@ -21,16 +23,27 @@ from .const import (
     SKF_STATUS_DEVICE,
     SKF_STATUS_RING,
 )
-from .conv import ParseFloat
 from .extended import ExtendedResult
 from .measurement import MeasurementResult
-from .usbadapter import remaining_ms
 
 SK_VENDOR_ID = 0x0A41  # SEKONIC
 SK_PRODUCT_ID = 0x7003  # SPECTROMASTER
 
 
 RESP_OK = bytes([6, 48])
+NAK_ERRORS = {
+    b"\x151": "command error",
+    b"\x152": "parameter error",
+    b"\x153": "unsupported model",
+    b"\x154": "unsupported command",
+}
+MEASUREMENT_TIMEOUT_SEC = 30
+MEASUREMENT_POLL_SEC = 0.05
+
+READY_STATUSES = (
+    SKF_STATUS_DEVICE.IDLE,
+    SKF_STATUS_DEVICE.IDLE_OUT_MEAS,
+)
 
 
 class DeviceNotFoundError(Exception):
@@ -54,22 +67,6 @@ class PayloadError(CommandError):
 
 
 @dataclass(frozen=True)
-class Capabilities:
-    has_ambient: bool = False
-    has_config_readback: bool = False
-    has_extended: bool = False
-    has_cci: bool = False
-
-
-def capabilities_for(model: str, firmware: int) -> Capabilities:
-    if (model, firmware) == ("C-7000", 26):
-        return Capabilities(True, True, True)
-    if (model, firmware) == ("C-800", 13):
-        return Capabilities(has_ambient=True, has_extended=True, has_cci=True)
-    return Capabilities()
-
-
-@dataclass(frozen=True)
 class MeasConfig:
     # the default values are optimal for automated measurement
     measuring_mode: SKF_MEASURING_MODE = SKF_MEASURING_MODE.AMBIENT
@@ -86,39 +83,57 @@ class DeviceInfo:
     ring: SKF_STATUS_RING
 
 
+def check_status(info: DeviceInfo) -> None:
+    if info.status == SKF_STATUS_DEVICE.ERROR_HW:
+        raise CommandError("Device reported a hardware error")
+    if info.status == SKF_STATUS_DEVICE.BUSY_FLASH_STANDBY:
+        raise CommandError("Only ambient measurements are supported")
+
+
+def wait_measurement(device: Device) -> DeviceInfo:
+    deadline = time.monotonic() + MEASUREMENT_TIMEOUT_SEC
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Measurement execution deadline exceeded")
+        time.sleep(min(MEASUREMENT_POLL_SEC, remaining))
+        info = device.cmd_get_device_info()
+        check_status(info)
+        if info.status in READY_STATUSES:
+            return info
+        if info.status != SKF_STATUS_DEVICE.BUSY_MEASURING:
+            raise CommandError(f"Measurement interrupted: {info.status.name}")
+
+
 class Device:
+    """Open one remote session on construction; close it when finished."""
+
     device: usbadapter.Device
     out_endpoint: usbadapter.Endpoint
 
     model_name: str
     fw_version: int
 
-    meas_config: MeasConfig
-
-    is_connected: bool
-
-    def __init__(
-        self,
-        deadline: Optional[float] = None,
-        location: Optional[Tuple[int, int]] = None,
-    ) -> None:
+    def __init__(self) -> None:
         self.device = None
         self.out_endpoint = None
-        self.is_connected = False
         self.model_name = ""
         self.fw_version = 0
-        self.meas_config = MeasConfig()
-        self.has_valid_config = False
-        self.deadline = deadline
-        self.location = location
+        should_release = False
         try:
             self.init_usb()
             self.model_name = self.cmd_get_device_model_name()
+            if self.model_name not in ("C-7000", "C-800"):
+                raise CommandError(f"Unsupported model: {self.model_name}")
             self.fw_version = self.cmd_get_device_fw_version()
-            self.is_connected = True
+            should_release = True
+            self.cmd_set_remote_mode_on()
         except BaseException:
             try:
-                self.close()
+                if should_release:
+                    self.close()
+                else:
+                    self._dispose_usb()
             except Exception:
                 logging.exception("USB cleanup failed during initialization")
             raise
@@ -126,8 +141,6 @@ class Device:
     def __str__(self) -> str:
         if not self.is_connected:
             return "Not connected"
-        if self.device is None:
-            return "Device not found"
         return (
             f"{self.device.manufacturer} "
             f"{self.model_name} "
@@ -136,17 +149,13 @@ class Device:
 
     def init_usb(self) -> None:
         try:
-            self.device = usbadapter.get_usb_device(
-                SK_VENDOR_ID, SK_PRODUCT_ID, self.location
-            )
+            self.device = usbadapter.get_usb_device(SK_VENDOR_ID, SK_PRODUCT_ID)
         except usbadapter.NoBackendError as e:
-            self.is_connected = False
             raise DeviceNotFoundError(str(e)) from e
         except usbadapter.USBError as e:
             raise TransportError(str(e)) from e
 
         if self.device is None:
-            self.is_connected = False
             raise DeviceNotFoundError
 
         try:
@@ -154,33 +163,32 @@ class Device:
         except usbadapter.USBError as e:
             raise TransportError(str(e)) from e
         if self.out_endpoint is None:
-            self.is_connected = False
             raise USBEndpointNotFoundError
+
+    @property
+    def is_connected(self) -> bool:
+        return self.device is not None and self.out_endpoint is not None
 
     @property
     def found(self) -> bool:
         return self.device is not None
 
     def close(self) -> None:
+        """Leave remote mode and dispose USB resources, even on failure."""
+        try:
+            if self.is_connected:
+                self.cmd_set_remote_mode_off()
+        finally:
+            self._dispose_usb()
+
+    def _dispose_usb(self) -> None:
         instrument = self.device
         self.device = None
         self.out_endpoint = None
-        self.is_connected = False
-        self.has_valid_config = False
         self.model_name = ""
         self.fw_version = 0
-        self.meas_config = MeasConfig()
-        self.deadline = None
         if instrument is not None:
             usbadapter.dispose_resources(instrument)
-
-    def release(self) -> None:
-        try:
-            if self.device is not None:
-                self.deadline = time.monotonic() + 1
-                self.cmd_set_remote_mode_off()
-        finally:
-            self.close()
 
     def __enter__(self) -> "Device":
         return self
@@ -192,7 +200,7 @@ class Device:
         traceback: Optional[TracebackType],
     ) -> None:
         try:
-            self.release()
+            self.close()
         except Exception:
             if exc is None:
                 raise
@@ -201,27 +209,52 @@ class Device:
     def run_cmd_or_error(self, cmd: str, errmsg: str) -> bytes:
         if self.device is None or self.out_endpoint is None:
             raise TransportError("Device is closed; reconnect explicitly")
-        deadline = self.deadline
-        if deadline is None:
-            deadline = time.monotonic() + 10
         try:
-            usbadapter.usb_write(self.out_endpoint, cmd, remaining_ms(deadline))
-            resp = usbadapter.usb_read(
-                self.device, timeout=remaining_ms(deadline)
-            )
+            usbadapter.usb_write(self.out_endpoint, cmd)
+            resp = usbadapter.usb_read(self.device)
+            if resp in NAK_ERRORS:
+                raise CommandError(
+                    f"{errmsg}: NAK {resp.hex()} ({NAK_ERRORS[resp]})"
+                )
             if resp != RESP_OK:
                 raise CommandError(f"{errmsg}: invalid ACK {resp.hex()}")
-            return usbadapter.usb_read(
-                self.device, timeout=remaining_ms(deadline)
-            )
+            return usbadapter.usb_read(self.device)
         except usbadapter.USBError as e:
             try:
-                self.close()
+                self._dispose_usb()
             except Exception:
                 logging.exception("USB cleanup failed after transport error")
             if isinstance(e, usbadapter.USBTimeoutError):
                 raise TransportError(errmsg + " (timed out)") from e
             raise TransportError(errmsg + f" ({str(e)})") from e
+
+    def acquire(
+        self,
+        cfg: Optional[MeasConfig] = None,
+        info: Optional[DeviceInfo] = None,
+    ) -> tuple[MeasurementResult, DeviceInfo]:
+        """Return a reading and final status, keeping the remote session open.
+
+        Pass cfg to start a new measurement and apply settings on C-7000.
+        C-800 ignores cfg values and uses its local settings. Without cfg,
+        allow a button measurement already running.
+        Device command and timeout errors propagate to the session owner.
+        """
+        if not self.is_connected:
+            raise TransportError("Device is closed; reconnect explicitly")
+        if info is None:
+            info = self.cmd_get_device_info()
+        check_status(info)
+        if info.ring != SKF_STATUS_RING.LOW:
+            raise CommandError("Set the device ring to LOW before measuring")
+        if cfg is not None and self.model_name == "C-7000":
+            self.cmd_set_measurement_configuration(cfg)
+        if info.status in READY_STATUSES:
+            self.cmd_start_measuring()
+        elif cfg is not None or info.status != SKF_STATUS_DEVICE.BUSY_MEASURING:
+            raise CommandError(f"Device is not ready: {info.status.name}")
+        finished = wait_measurement(self)
+        return self.cmd_get_measuring_result(), finished
 
     def cmd_get_device_model_name(self) -> str:
         resp = self.run_cmd_or_error("MN", errmsg="cmd_get_device_model_name")
@@ -293,76 +326,49 @@ class Device:
     def cmd_set_remote_mode_off(self) -> None:
         self.run_cmd_or_error("RT0", errmsg="cmd_set_remote_mode_off")
 
-    def cmd_set_measurement_configuration(self) -> None:
-        self.has_valid_config = False
-        if (self.model_name, self.fw_version) == ("C-800", 13):
-            self.cmd_check_ambient_configuration()
+    def cmd_set_measurement_configuration(self, cfg: MeasConfig) -> None:
+        if self.model_name == "C-800":
             return
         if self.model_name != "C-7000":
-            return
+            raise CommandError(f"Unsupported model: {self.model_name}")
 
         # set FIELD_OF_VIEW
         self.run_cmd_or_error(
-            f"AGw,{self.meas_config.field_of_view.value}",
+            f"AGw,{cfg.field_of_view.value}",
             errmsg="cmd_set_measurement_configuration (FIELD_OF_VIEW)",
         )
 
         # set SKF_MEASURING_MODE
         self.run_cmd_or_error(
-            f"MMw,{self.meas_config.measuring_mode.value}",
+            f"MMw,{cfg.measuring_mode.value}",
             errmsg="cmd_set_measurement_configuration (MEASURING_MODE)",
         )
 
         # set SKF_EXPOSURE_TIME
         self.run_cmd_or_error(
-            f"AMw,{self.meas_config.exposure_time.value}",
+            f"AMw,{cfg.exposure_time.value}",
             errmsg="md_set_measurement_configuration (EXPOSURE_TIME)",
         )
 
         if (
             self.fw_version > 25
-            and self.meas_config.measuring_mode != SKF_MEASURING_MODE.AMBIENT
-            and self.meas_config.shutter_speed is not None
+            and cfg.measuring_mode != SKF_MEASURING_MODE.AMBIENT
+            and cfg.shutter_speed is not None
         ):
             # set SKF_SHUTTER_SPEED
             self.run_cmd_or_error(
-                f"SSw,0,{self.meas_config.shutter_speed.value}",
+                f"SSw,0,{cfg.shutter_speed.value}",
                 errmsg="cmd_set_measurement_configuration (SHUTTER_SPEED)",
             )
 
-        self.has_valid_config = True
-        if capabilities_for(
-            self.model_name, self.fw_version
-        ).has_config_readback:
-            self.has_valid_config = False
-            expected = {
-                "MM": self.meas_config.measuring_mode.value,
-                "AG": self.meas_config.field_of_view.value,
-                "AM": self.meas_config.exposure_time.value,
-            }
-            for cmd, value in expected.items():
-                if self.cmd_read_setting(cmd) != value:
-                    raise CommandError(f"{cmd} configuration readback mismatch")
-            self.has_valid_config = True
-
-    def cmd_check_ambient_configuration(self) -> None:
-        self.has_valid_config = False
-        cfg = self.meas_config
-        if cfg.measuring_mode != SKF_MEASURING_MODE.AMBIENT:
-            raise CommandError("Only ambient measurements are supported")
-        if cfg.field_of_view != SKF_FIELD_OF_VIEW._2DEG:
-            raise CommandError(
-                f"fieldOfView is unverified on {self.model_name}"
-            )
-        if cfg.exposure_time != SKF_EXPOSURE_TIME.AUTO:
-            raise CommandError(
-                f"exposureTime is unverified on {self.model_name}"
-            )
-        if self.cmd_read_setting("MM") != SKF_MEASURING_MODE.AMBIENT.value:
-            raise CommandError(
-                f"Select ambient mode locally on {self.model_name}"
-            )
-        self.has_valid_config = True
+        expected = {
+            "MM": cfg.measuring_mode.value,
+            "AG": cfg.field_of_view.value,
+            "AM": cfg.exposure_time.value,
+        }
+        for cmd, value in expected.items():
+            if self.cmd_read_setting(cmd) != value:
+                raise CommandError(f"{cmd} configuration readback mismatch")
 
     def cmd_read_setting(self, cmd: str) -> int:
         reply = self.run_cmd_or_error(cmd + "r", f"Read {cmd}")
@@ -378,15 +384,11 @@ class Device:
         self.run_cmd_or_error("RM0", errmsg="cmd_start_measuring")
 
     def cmd_get_measuring_result(self) -> MeasurementResult:
-        data = self.run_cmd_or_error("NR", errmsg="cmd_get_measuring_result")
+        packet = self.run_cmd_or_error("NR", errmsg="cmd_get_measuring_result")
         try:
-            meas = MeasurementResult(data)
-            caps = capabilities_for(self.model_name, self.fw_version)
-            if caps.has_cci:
-                meas.CCi = f"{ParseFloat(data, 168):.1f}"
-            if caps.has_extended:
-                reply = self.run_cmd_or_error("NE", "Read extended result")
-                meas.Extended = ExtendedResult.parse(reply, meas)
+            meas = MeasurementResult(packet)
+            reply = self.run_cmd_or_error("NE", "Read extended result")
+            meas.Extended = ExtendedResult.parse(reply)
             return meas
         except ValueError as e:
             raise PayloadError("cmd_get_measuring_result: " + str(e)) from e

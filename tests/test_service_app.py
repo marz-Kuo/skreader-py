@@ -1,29 +1,28 @@
-"""Route envelopes and lifespan ownership without accessing USB."""
+"""Route envelopes without accessing USB."""
 
 from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
-from tests.test_service_codec import REQUEST
+from tests.device_testing import REQUEST, captured_outcome, captured_result
 
-from skreader.service.app import create_app, usb_location
-from skreader.service.codec import RequestConfig, envelope
-from skreader.service.manager import DeviceManager
+from skreader.device import DeviceNotFoundError
+from skreader.service.app import ResponseCode, create_app, envelope
+from skreader.service.codec import RequestConfig, measurement_json
+from skreader.service.manager import JobState, Outcome, QueueFullError
 
 
 @pytest.fixture
 def client():
     manager = MagicMock()
-    manager.submit.return_value = envelope(0, "ok", {"id": "accepted"})
-    manager.result.return_value = envelope(1, "measurement pending")
-    manager.button_result.return_value = envelope(
-        1, "waiting for button measurement"
-    )
-    manager.status.return_value = {"state": "connected", "firmware": 13}
+    manager.submit.return_value = "accepted"
+    manager.result.return_value = Outcome(JobState.PENDING)
+    manager.button_result.return_value = Outcome(JobState.PENDING)
+    manager.status.return_value = {"connected": True, "firmware": 13}
     with TestClient(create_app(manager)) as connection:
-        manager.start.assert_called_once()
         yield connection, manager
-    manager.stop.assert_called_once()
+    manager.start.assert_not_called()
+    manager.stop.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -56,18 +55,145 @@ def test_routes_keep_exact_envelopes_and_ignored_fields(client):
     response = connection.post(
         "/measure", json={**REQUEST, "measuringMethod": {"ignored": True}}
     )
-    assert response.json() == envelope(0, "ok", {"id": "accepted"})
-    manager.submit.assert_called_once_with(RequestConfig(0, 0, 0, 1))
+    assert response.json() == envelope(
+        ResponseCode.OK, "ok", {"id": "accepted"}
+    )
+    manager.submit.assert_called_once_with(
+        RequestConfig(0, 0, 0, 1).sdk_config()
+    )
     assert connection.get("/measure/accepted").json() == envelope(
-        1, "measurement pending"
+        ResponseCode.PENDING, "pending"
     )
     manager.result.assert_called_once_with("accepted")
     assert connection.get("/button-measure").json() == envelope(
-        1, "waiting for button measurement"
+        ResponseCode.PENDING, "pending"
     )
     assert connection.get("/status").json() == envelope(
-        0, "ok", manager.status.return_value
+        ResponseCode.OK, "ok", manager.status.return_value
     )
+
+
+@pytest.mark.parametrize(
+    "failure, code",
+    [
+        (DeviceNotFoundError("device not connected"), 539033602),
+        (QueueFullError("measurement queue full"), 4),
+    ],
+)
+def test_submit_errors_use_http_response_codes(client, failure, code):
+    connection, manager = client
+    manager.submit.side_effect = failure
+    response = connection.post("/measure", json=REQUEST)
+    assert response.status_code == 200
+    assert response.json() == {
+        "code": code,
+        "message": str(failure),
+        "data": None,
+    }
+
+
+def test_unknown_job_uses_http_response_code(client):
+    connection, manager = client
+    manager.result.side_effect = KeyError("missing")
+    response = connection.get("/measure/missing")
+    assert response.status_code == 200
+    assert response.json() == {
+        "code": 3,
+        "message": "unknown measure id",
+        "data": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (
+            "/measure/accepted",
+            JobState.PENDING,
+            1,
+            "pending",
+        ),
+        (
+            "/measure/accepted",
+            JobState.RUNNING,
+            2,
+            "running",
+        ),
+        (
+            "/button-measure",
+            JobState.PENDING,
+            1,
+            "pending",
+        ),
+        (
+            "/button-measure",
+            JobState.RUNNING,
+            2,
+            "running",
+        ),
+        (
+            "/measure/accepted",
+            JobState.FAILED,
+            -2,
+            "acquisition failed",
+        ),
+        (
+            "/button-measure",
+            JobState.FAILED,
+            -2,
+            "acquisition failed",
+        ),
+    ],
+)
+def test_job_states_use_shared_messages(client, case):
+    connection, manager = client
+    path, state, code, message = case
+    outcome = Outcome(state, error="acquisition failed")
+    if path == "/measure/accepted":
+        manager.result.return_value = outcome
+    else:
+        manager.button_result.return_value = outcome
+    response = connection.get(path)
+    assert response.status_code == 200
+    assert response.json() == {"code": code, "message": message, "data": None}
+
+
+@pytest.mark.parametrize("path", ["/measure/accepted", "/button-measure"])
+def test_app_serializes_raw_reading_with_acquisition_metadata(client, path):
+    connection, manager = client
+    meas = captured_result()
+    outcome = captured_outcome(meas)
+    manager.result.return_value = outcome
+    manager.button_result.return_value = outcome
+    manager.status.return_value = {"model": "C-7000", "firmware": 26}
+    expected = {
+        "code": 0,
+        "message": "ok",
+        "data": measurement_json(outcome),
+    }
+    assert connection.get(path).json() == expected
+    assert connection.get(path).json() == expected
+    manager.status.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["/measure/accepted", "/button-measure"])
+def test_serialization_failure_keeps_raw_result_and_returns_http_error(
+    client, path
+):
+    connection, manager = client
+    meas = captured_result()
+    meas.Illuminance.Lux = float("nan")
+    outcome = captured_outcome(meas)
+    manager.result.return_value = outcome
+    manager.button_result.return_value = outcome
+    response = connection.get(path)
+    assert response.status_code == 200
+    assert response.json() == {
+        "code": -2,
+        "message": "Non-finite measurement value",
+        "data": None,
+    }
+    assert outcome.state == JobState.SUCCEEDED
 
 
 def test_unexpected_errors_use_generic_envelope():
@@ -78,39 +204,6 @@ def test_unexpected_errors_use_generic_envelope():
     ) as client:
         response = client.get("/measure/accepted")
     assert response.status_code == 200
-    assert response.json() == envelope(-2, "internal service error")
-
-
-def test_failed_start_attempts_cleanup():
-    manager = MagicMock()
-    manager.start.side_effect = RuntimeError("thread start failed")
-    with pytest.raises(RuntimeError, match="thread start failed"):
-        with TestClient(create_app(manager)):
-            pass
-    manager.stop.assert_called_once()
-
-
-def test_thread_start_failure_keeps_original_error_and_visible_state(
-    monkeypatch,
-):
-    def fail_start(thread):
-        raise RuntimeError("cannot start thread")
-
-    monkeypatch.setattr("threading.Thread.start", fail_start)
-    manager = DeviceManager()
-    with pytest.raises(RuntimeError, match="cannot start thread"):
-        manager.start()
-    manager.stop()
-    assert manager.status()["state"] == "failed"
-    assert not manager.status()["workerAlive"]
-
-
-def test_explicit_usb_location_requires_both_values(monkeypatch):
-    monkeypatch.delenv("SKREADER_USB_BUS", raising=False)
-    monkeypatch.delenv("SKREADER_USB_ADDRESS", raising=False)
-    assert usb_location() is None
-    monkeypatch.setenv("SKREADER_USB_BUS", "2")
-    with pytest.raises(ValueError, match="both"):
-        usb_location()
-    monkeypatch.setenv("SKREADER_USB_ADDRESS", "46")
-    assert usb_location() == (2, 46)
+    assert response.json() == envelope(
+        ResponseCode.NO_RESULT, "internal service error"
+    )

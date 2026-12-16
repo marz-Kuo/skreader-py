@@ -28,6 +28,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "fastapi[standard]>=0.115,<0.116",
     "black>=24.10,<25",
     "flake8>=7,<8",
     "isort>=5.12,<6",
@@ -64,13 +65,13 @@ module = "skreader.usbadapter"
 disable_error_code = ["import-untyped", "no-any-return"]
 
 [[tool.mypy.overrides]]
-module = ["pydantic.*", "anyio.*"]
+module = ["pydantic.*", "anyio.*", "click.*", "websockets.*"]
 # The installed dependency may use newer syntax than our Python 3.9 target.
 follow_imports = "skip"
 
 [tool.isort]
 color_output = true
-line_length = 80
+line_length = 120
 profile = "black"
 src_paths = ["skreader"]
 multi_line_output = 3

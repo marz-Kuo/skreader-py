@@ -2,13 +2,11 @@
 
 import math
 import os
-import time
 
 import pytest
 
 from skreader.const import SKF_STATUS_RING
-from skreader.controller import READY_STATUSES, wait_measurement
-from skreader.device import Device
+from skreader.device import READY_STATUSES, Device, MeasConfig, wait_measurement
 
 
 @pytest.mark.skipif(
@@ -16,13 +14,8 @@ from skreader.device import Device
     reason="Set SKREADER_C7000_TEST=1 to access a connected C-7000",
 )
 def test_c7000_ambient_protocol() -> None:
-    location = (
-        int(os.environ["SKREADER_USB_BUS"]),
-        int(os.environ["SKREADER_USB_ADDRESS"]),
-    )
-    with Device(time.monotonic() + 30, location) as instrument:
-        assert (instrument.model_name, instrument.fw_version) == ("C-7000", 26)
-        instrument.cmd_set_remote_mode_on()
+    with Device() as instrument:
+        assert instrument.model_name == "C-7000"
         settings = {
             cmd: instrument.cmd_read_setting(cmd) for cmd in ("MM", "AG", "AM")
         }
@@ -37,7 +30,8 @@ def test_c7000_ambient_protocol() -> None:
         assert len(meas.SpectralData_1nm) == 401
         assert len(meas.SpectralData_5nm) == 81
         assert len(meas.Extended.hue_bins) == 16
-        assert meas.Extended.rf != "N/A"
+        assert math.isfinite(meas.Extended.rf)
+        assert math.isfinite(float(meas.CCi))
         assert settings == {
             cmd: instrument.cmd_read_setting(cmd) for cmd in settings
         }
@@ -48,15 +42,9 @@ def test_c7000_ambient_protocol() -> None:
     reason="Set SKREADER_C800_TEST=1 to access a connected C-800",
 )
 def test_c800_ambient_protocol() -> None:
-    location = (
-        int(os.environ["SKREADER_USB_BUS"]),
-        int(os.environ["SKREADER_USB_ADDRESS"]),
-    )
-    with Device(time.monotonic() + 30, location) as instrument:
-        assert (instrument.model_name, instrument.fw_version) == ("C-800", 13)
-        instrument.cmd_set_remote_mode_on()
-        instrument.cmd_set_measurement_configuration()
-        assert instrument.has_valid_config
+    with Device() as instrument:
+        assert instrument.model_name == "C-800"
+        instrument.cmd_set_measurement_configuration(MeasConfig())
         info = instrument.cmd_get_device_info()
         assert info.ring == SKF_STATUS_RING.LOW
         assert info.status in READY_STATUSES
@@ -67,6 +55,5 @@ def test_c800_ambient_protocol() -> None:
         assert len(meas.SpectralData_1nm) == 401
         assert len(meas.SpectralData_5nm) == 81
         assert len(meas.Extended.hue_bins) == 16
-        assert meas.Extended.rf != "N/A"
-        assert instrument.cmd_read_setting("MM") == 0
+        assert math.isfinite(meas.Extended.rf)
         assert math.isfinite(float(meas.CCi))

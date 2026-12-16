@@ -1,19 +1,18 @@
-"""Opt-in Uvicorn/HTTP acquisition using one explicitly selected instrument."""
+"""Opt-in Uvicorn/HTTP acquisition using one connected instrument."""
 
 import os
 import socket
 import threading
 import time
+from unittest.mock import patch
 
 import httpx
 import pytest
 import uvicorn
 
 from skreader.const import SKF_REMOTE, SKF_STATUS_RING
-from skreader.controller import READY_STATUSES
-from skreader.device import Device, capabilities_for
+from skreader.device import READY_STATUSES, Device
 from skreader.service.app import create_app
-from skreader.service.instrument import Instrument
 from skreader.service.manager import DeviceManager
 
 
@@ -33,13 +32,10 @@ def wait_response(client, path, is_ready):
     pytest.fail(f"Timed out waiting for {path}")
 
 
-def current_settings(location):
-    with Device(time.monotonic() + 30, location) as device:
+def current_settings():
+    with Device() as device:
         identity = device.model_name, device.fw_version
-        caps = capabilities_for(*identity)
-        assert caps.has_ambient, f"Unqualified instrument: {identity}"
-        device.cmd_set_remote_mode_on()
-        assert device.cmd_read_setting("MM") == 0
+        assert device.model_name in ("C-7000", "C-800")
         info = device.cmd_get_device_info()
         assert info.ring == SKF_STATUS_RING.LOW
         assert info.status in READY_STATUSES
@@ -49,7 +45,8 @@ def current_settings(location):
             "exposureTime": 0,
             "shutterSpeed": 1,
         }
-        if caps.has_config_readback:
+        if device.model_name == "C-7000":
+            assert device.cmd_read_setting("MM") == 0
             cfg["fieldOfView"] = device.cmd_read_setting("AG")
             cfg["exposureTime"] = device.cmd_read_setting("AM")
         return identity, cfg
@@ -78,26 +75,29 @@ def check_http_measurement(client, cfg, identity):
     assert len(payload["spec5nm"]) == 81
     assert len(payload["hueBins"]) == 16
     assert client.get(f"/measure/{job_id}").json() == result
-    rejected = client.post("/measure", json={**cfg, "measuringMode": 1}).json()
-    error = wait_response(
+    submitted = client.post(
+        "/measure",
+        json={**cfg, "measuringMode": 1, "fieldOfView": 1, "exposureTime": 2},
+    ).json()
+    outcome = wait_response(
         client,
-        f'/measure/{rejected["data"]["id"]}',
+        f'/measure/{submitted["data"]["id"]}',
         lambda reply: reply["code"] not in (1, 2),
     )
-    assert error["code"] == -2
-    assert "ambient" in error["message"]
+    if identity[0] == "C-800":
+        assert outcome["code"] == 0, outcome
+    else:
+        assert outcome["code"] == -2
+        assert "ambient" in outcome["message"]
 
 
 @pytest.mark.skipif(
     os.environ.get("SKREADER_SERVICE_TEST") != "1",
-    reason="Set SKREADER_SERVICE_TEST=1 and USB bus/address for live HTTP checks",
+    reason="Set SKREADER_SERVICE_TEST=1 with one meter connected",
 )
 def test_live_http_acquisition_and_release():
-    location = int(os.environ["SKREADER_USB_BUS"]), int(
-        os.environ["SKREADER_USB_ADDRESS"]
-    )
-    identity, cfg = current_settings(location)
-    manager = DeviceManager(lambda: Instrument(location))
+    identity, cfg = current_settings()
+    manager = DeviceManager()
     server = uvicorn.Server(
         uvicorn.Config(create_app(manager), log_level="warning")
     )
@@ -107,18 +107,23 @@ def test_live_http_acquisition_and_release():
         thread = threading.Thread(
             target=server.run, kwargs={"sockets": [listener]}
         )
-        thread.start()
         try:
+            manager.start()
+            thread.start()
             with httpx.Client(
                 base_url=f"http://127.0.0.1:{port}", timeout=5
             ) as client:
                 check_http_measurement(client, cfg, identity)
         finally:
             server.should_exit = True
-            thread.join(timeout=37)
+            if thread.ident is not None:
+                thread.join(timeout=37)
+            manager.stop()
             assert not thread.is_alive()
     assert not manager.status()["workerAlive"]
     assert not manager.status()["connected"]
-    with Device(time.monotonic() + 5, location) as device:
-        assert device.cmd_get_device_info().remote == SKF_REMOTE.REMOTE_OFF
-    assert current_settings(location) == (identity, cfg)
+    # Inspect shutdown state before a new session enables remote mode.
+    with patch.object(Device, "cmd_set_remote_mode_on"):
+        with Device() as device:
+            assert device.cmd_get_device_info().remote == SKF_REMOTE.REMOTE_OFF
+    assert current_settings() == (identity, cfg)

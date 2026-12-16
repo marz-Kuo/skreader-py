@@ -1,3 +1,3 @@
-from .controller import Sekonic, SekonicError
+from .device import Device
 
-__all__ = ["Sekonic", "SekonicError"]
+__all__ = ["Device"]

@@ -1,81 +1,112 @@
 # skreader
 
-Synchronous Python SDK and FastAPI service for SEKONIC spectrometers using PyUSB/libusb.
-This branch supports ambient measurements; the former CLI remains on `main`.
+Synchronous Python SDK and FastAPI service for ambient measurements with SEKONIC C-7000 and C-800 spectrometers.
 
 ## Setup and run
 
-Requires Python 3.9+ and [libusb-1.0](https://github.com/libusb/libusb/wiki).
-Install from this checkout and start Uvicorn:
+Requires Python 3.9+ and PyUSB with a working libusb installation and USB driver/permissions.
+The tested Windows setup uses Conda's `sekonic` environment, which exposes `Library/bin/libusb-1.0.dll`.
+See [PyUSB setup](https://github.com/pyusb/pyusb#requirements-and-platform-support) for other environments.
+Linux and macOS have not been tested.
+
+From the project root:
 
 ```sh
+conda activate sekonic
 python -m pip install -e .
-python -m uvicorn skreader.service.app:app --host 127.0.0.1 --port 8080 --workers 1
+python main.py --host 127.0.0.1 --port 8000
 ```
 
-Set the meter to ambient mode and LOW. Use one worker without auto-reload, and close other USB clients.
-The service has no authentication; deploy on a trusted network. Results are held in memory.
-
-The tested Windows setup uses the Conda `sekonic` environment. Activating it exposes
-`Library/bin/libusb-1.0.dll`. Other setups need a working libusb installation and USB
-driver/permissions; see [PyUSB setup](https://github.com/pyusb/pyusb#requirements-and-platform-support).
-Linux and macOS have not been tested with this service.
-
-When multiple meters are connected, select one before starting the server:
-
-```powershell
-$env:SKREADER_USB_BUS = '2'
-$env:SKREADER_USB_ADDRESS = '46' # replace with the current address
-```
-
-Set both variables. Addresses may change after reconnecting; multiple matches without a selection fail.
+Connect one meter, select ambient mode and set the ring to LOW. Close other USB clients and run one service at a time.
+The service discovers the meter automatically and retries after disconnection; multiple meters cause discovery to fail.
+Stop with Ctrl+C to release USB. The service has no authentication; use it on a trusted network.
 
 ## Model support
 
-| Model / firmware | Ambient settings |
+| Model | Configuration |
 | --- | --- |
-| C-7000 / 26 | Applies FOV/exposure with readback |
-| C-800 / 13 | Reads ambient mode; requires FOV/exposure placeholders 0/0 |
-| Other models / firmware | Service stays disconnected |
+| C-7000 | Sets measuring mode, field of view and exposure, then verifies them by readback |
+| C-800 | Ignores supplied config and uses settings selected on the meter |
 
-Both supported models provide 15 CRI values, 401/81 spectral samples, TM-30, SSI and TLCI/TLMF decoding.
-Reference values depend on selected device references. CCi is enabled only for C-800 firmware 13.
+C-800 settings are neither read nor written over USB. Select ambient mode on the meter before measuring.
+
+Protocol captures cover C-7000 firmware 26 and C-800 firmware 13; other firmware versions are not blocked.
+Both models return illuminance, color metrics, CCi, 15 CRI values, TM-30, SSI, TLCI/TLMF and spectra
+(401 samples at 1 nm, 81 at 5 nm, from 380 to 780 nm).
+SDK and JSON readings retain decoded numeric precision without display rounding or range clipping.
+`limFlag` is 1 below 100 lux, 2 above 200000 lux, and 0 otherwise; readings stay unchanged.
+`hasSsi1`, `hasSsi2` and `hasTlmf` indicate whether reference values are available.
 
 ## HTTP usage
 
-Open `http://127.0.0.1:8080/docs` for FastAPI's interactive API reference.
+Open `http://127.0.0.1:8000/docs` to try the endpoints, or use [measure.http](measure.http) with VS Code's REST Client.
 
-Submit a measurement to `POST /measure`:
+Send this JSON to `POST /measure`:
 
 ```json
-{"measuringMode": 0, "fieldOfView": 0, "exposureTime": 0, "shutterSpeed": 1}
+{"measuringMode": 0, "fieldOfView": 0, "exposureTime": 0, "shutterSpeed": 0}
 ```
 
-Poll `GET /measure/{id}` with the returned ID until the measurement finishes.
-`GET /button-measure` consumes physical-button outcomes, and `GET /status` reports cached worker/device state.
-`measuringMethod` is ignored. Flash measurements are not supported.
+All four fields are required integers and validated for both models, even though C-800 ignores their values:
+
+| Field | Values |
+| --- | --- |
+| `measuringMode` | `0`–`2`; use `0` for ambient measurements |
+| `fieldOfView` | `0` = 2°, `1` = 10° |
+| `exposureTime` | `0` = auto, `1` = 100 ms, `2` = 1 s |
+| `shutterSpeed` | `0`–`9`; unused by the service |
+
+`measuringMethod` is ignored. A successful submission returns:
+
+```json
+{"code": 0, "message": "ok", "data": {"id": "<measurement-id>"}}
+```
+
+Poll `GET /measure/{id}` until `code` changes from `1` (pending) or `2` (running).
+A completed measurement has `code: 0` and readings in `data`; a failed measurement has `code: -2`.
+`GET /button-measure` consumes the oldest physical-button result, or reports pending/running.
+`GET /status` reports connection, worker and queue status.
+
+These handlers return HTTP 200 with `{code, message, data}`; check `code` for the outcome:
+`0` success, `1` pending, `2` running, `3` unknown/expired ID, `4` queue full,
+`-1` invalid request, `-2` measurement/service error, `539033602` device not connected.
+The queue holds up to 32 pending jobs. Results stay in memory and expire 180 seconds after completion.
 
 ## Python SDK
 
 ```python
-from skreader import Sekonic
+from skreader import Device
+from skreader.device import MeasConfig
 
-with Sekonic() as instrument:
-    meas = instrument.measure()
-    print(meas)
+with Device() as instrument:
+    meas, info = instrument.acquire(MeasConfig())
     print("R15:", meas.ColorRenditionIndexes.Ri[14])
     print("Rf:", meas.Extended.rf, "Rg:", meas.Extended.rg)
     print("CCi:", meas.CCi)
 ```
 
-Select a meter with `Sekonic(location=(usb_bus, usb_address))` when needed.
-Context-manager cleanup releases USB even if leaving remote mode fails.
-Standalone button monitoring is available with `python -m examples.monitor_button`.
+The context manager opens a remote session and releases USB on exit.
+`acquire(cfg)` starts a measurement using the model's configuration rules above and returns
+a `MeasurementResult` and final `DeviceInfo`. Call `acquire()` to preserve local settings or collect
+a button measurement already running.
+
+Command, connection and timeout errors propagate to the caller. Reconnect by constructing a new `Device`.
+USB transfers time out after 1 second; acquisition checks a 30-second deadline between transfers.
 
 ## Development
 
+Use the existing Conda `sekonic` environment for development and tests; do not create a separate `.venv`.
+Install development tools and start the server with reload:
+
 ```sh
+conda activate sekonic
 python -m pip install -e ".[dev]"
+fastapi dev --port 8000
+```
+
+Run from the project root so FastAPI discovers `main.py`. Development checks:
+
+```sh
 python -m pytest
 python -m mypy skreader
 python -m flake8 skreader
@@ -83,8 +114,7 @@ python -m black --check skreader
 python -m isort --check-only skreader
 ```
 
-Hardware tests are opt-in. Set ambient mode and LOW locally, select the current USB bus/address
-as above, then enable the relevant check:
+Hardware tests are opt-in. Set ambient mode and LOW locally, then enable the relevant check:
 
 | Environment variable | Test command |
 | --- | --- |
@@ -92,8 +122,8 @@ as above, then enable the relevant check:
 | `SKREADER_C800_TEST=1` | `python -m pytest tests/test_hardware.py -k c800` |
 | `SKREADER_SERVICE_TEST=1` | `python -m pytest tests/test_service_hardware.py` |
 
-The live checks preserve supported settings. The HTTP check starts Uvicorn on a temporary localhost port.
-See [remaining work](doc/PROXY_PARITY_PLAN.md).
+Stop other USB clients before hardware checks. They discover one meter and preserve supported settings.
+The HTTP check starts Uvicorn on a temporary localhost port.
 
 ## License
 
