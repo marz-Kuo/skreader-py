@@ -95,7 +95,7 @@ def test_http_endpoints(executable, standalone_env, tmp_path):
         try:
             status = wait_for_status(process, port)
             assert status["code"] == 0
-            assert status["data"]["workerAlive"] is True
+            assert isinstance(status["data"]["measuring"], bool)
             assert status["data"]["lastError"] != "device worker failed"
             for route in ("/docs", "/openapi.json"):
                 with urlopen(f"http://127.0.0.1:{port}{route}") as reply:

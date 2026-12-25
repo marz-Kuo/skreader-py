@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import TracebackType
 from typing import Optional, Type
 
@@ -119,6 +119,7 @@ class Device:
         self.out_endpoint = None
         self.model_name = ""
         self.fw_version = 0
+        self._info: Optional[DeviceInfo] = None
         should_release = False
         try:
             self.init_usb()
@@ -170,6 +171,18 @@ class Device:
         return self.device is not None and self.out_endpoint is not None
 
     @property
+    def ring(self) -> Optional[SKF_STATUS_RING]:
+        info = self._info
+        return info.ring if info is not None else None
+
+    @property
+    def is_measuring(self) -> bool:
+        info = self._info
+        return (
+            info is not None and info.status == SKF_STATUS_DEVICE.BUSY_MEASURING
+        )
+
+    @property
     def found(self) -> bool:
         return self.device is not None
 
@@ -187,6 +200,7 @@ class Device:
         self.out_endpoint = None
         self.model_name = ""
         self.fw_version = 0
+        self._info = None
         if instrument is not None:
             usbadapter.dispose_resources(instrument)
 
@@ -313,12 +327,14 @@ class Device:
         except ValueError:
             ring = SKF_STATUS_RING.UNPOSITIONED
 
-        return DeviceInfo(
+        info = DeviceInfo(
             status=status,
             remote=remote,
             button=button,
             ring=ring,
         )
+        self._info = replace(info)
+        return info
 
     def cmd_set_remote_mode_on(self) -> None:
         self.run_cmd_or_error("RT1", errmsg="cmd_set_remote_mode_on")

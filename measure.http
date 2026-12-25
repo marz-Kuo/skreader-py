@@ -3,7 +3,7 @@
 # Connect one meter in ambient mode with its ring at LOW.
 # Send requests with VS Code's REST Client. Check the body's code; HTTP status is 200.
 
-@baseUrl = http://127.0.0.1:8000
+@baseUrl = http://127.0.0.1:8080
 
 ### Get cached worker and device status
 GET {{baseUrl}}/status HTTP/1.1

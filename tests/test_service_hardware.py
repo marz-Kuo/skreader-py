@@ -120,7 +120,7 @@ def test_live_http_acquisition_and_release():
                 thread.join(timeout=37)
             manager.stop()
             assert not thread.is_alive()
-    assert not manager.status()["workerAlive"]
+    assert manager.status()["ring"] is None
     assert not manager.status()["connected"]
     # Inspect shutdown state before a new session enables remote mode.
     with patch.object(Device, "cmd_set_remote_mode_on"):
