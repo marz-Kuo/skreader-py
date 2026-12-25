@@ -1,21 +1,18 @@
 # TDPlat measurement and reporting flow
 
-TDPlat's UI coordinates live measurements and report storage. It communicates directly with the
-measurement service to acquire readings and separately with `tdplat-api` to save reports.
-`tdplat-api` does not call the measurement service.
-
-This flow was documented in c7000proxy with `c7-proxy` as the measurement service.
-`skreader` provides the submit/poll/button API for that role, with USB support for C-7000 and C-800.
-Configure the UI's measurement-service address for the service used in the deployment.
+The Angular UI sends camelCase JSON to `tdplat-api`. Django routes requests to the registered
+executor and exchanges snake_case JSON with `skreader`. Each executor runs one service for
+a USB-connected C-7000 or C-800. Django maps `GET /api/executors/{id}` to `GET /status`.
 
 ```mermaid
 flowchart LR
     operator[Operator] --> ui[tdplat-ui]
-    ui -->|Submit and poll measurements| service[Measurement service: skreader]
+    ui -->|Measurements and reports| api[tdplat-api]
+    api -->|Status and measurements| service[Measurement service: skreader]
     service -->|USB commands| meter[Sekonic C-7000 or C-800]
     meter -->|Readings| service
-    service -->|Measurement results| ui
-    ui -->|Save reports| api[tdplat-api]
+    service -->|Measurement results| api
+    api -->|Measurement results| ui
     button[Physical MEASURE button] --> meter
 ```
 
@@ -27,14 +24,14 @@ flowchart LR
 | `tdplat-ui` | Request and display readings, assemble report content, and submit it for storage |
 | Measurement service | Coordinate access to the USB meter and expose temporary measurement results over HTTP |
 | Sekonic meter | Acquire the light measurement and provide readings over USB |
-| `tdplat-api` | Handle report storage independently of live device acquisition |
+| `tdplat-api` | Manage executors and button sessions, forward measurement requests and store reports |
 
 ## UI-triggered measurement
 
 1. The operator connects and prepares the meter, then requests a measurement in `tdplat-ui`.
-2. The UI sends the measurement configuration to the measurement service with `POST /measure`.
-3. The service accepts the job and returns a measurement ID. The UI polls `GET /measure/{id}`
-   while the job is pending or running.
+2. The UI submits settings to `POST /api/executors/{id}/measure`. Django forwards them to `POST /measure`.
+3. The service returns a job ID. The UI polls `GET /api/executors/{id}/measure/{job_id}`
+   through Django while the job is pending or running.
 4. The service acquires readings from the meter over USB and makes the outcome available to the UI.
 5. The UI displays a successful reading or reports the measurement failure to the operator.
 6. When a report is saved, the UI sends its report content to `tdplat-api` through the separate storage path.
@@ -46,15 +43,16 @@ only confirms that acquisition was queued; receiving readings does not save a re
 
 1. The operator presses MEASURE on the meter using its current settings.
 2. The measurement service detects the button activity, collects the outcome over USB, and buffers it.
-3. The UI reads `GET /button-measure` to consume the next buffered outcome and display it.
+3. The session owner polls `GET /api/executors/{id}/button-measure` with the `X-Measurement-Session`
+   header. Django verifies ownership before calling `GET /button-measure` once per poll.
 4. Saving a report follows the same UI-to-`tdplat-api` path as a UI-triggered measurement.
 
 Reading a button outcome consumes it, so clients sharing that endpoint also share its result stream.
 
 ## Service and storage boundaries
 
-The measurement service runs on a host with USB access to the meter. The UI needs network access
-to that service and to `tdplat-api`; these are separate destinations with separate failure states.
+The measurement service runs on a host with USB access to the meter. Only `tdplat-api` needs
+network access to that host.
 A measurement-service or USB failure affects live acquisition. A report-storage failure must be
 handled through the API path even if acquisition succeeded.
 

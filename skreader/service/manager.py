@@ -144,7 +144,7 @@ class DeviceManager:
                 ),
                 "ring": ring.name if ring is not None else None,
                 "measuring": instrument is not None and instrument.is_measuring,
-                "lastError": self._last_error,
+                "last_error": self._last_error,
             }
 
     def _expire(self) -> None:

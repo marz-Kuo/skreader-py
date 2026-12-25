@@ -33,9 +33,9 @@ def client():
         "null",
         "[]",
         "true",
-        '{"measuringMode":true}',
-        '{"measuringMode":NaN}',
-        '{"measuringMode":Infinity}',
+        '{"measuring_mode":true}',
+        '{"measuring_mode":NaN}',
+        '{"measuring_mode":Infinity}',
     ],
 )
 def test_bad_bodies_keep_proxy_envelope_and_http_200(client, body):
@@ -53,7 +53,7 @@ def test_bad_bodies_keep_proxy_envelope_and_http_200(client, body):
 def test_routes_keep_exact_envelopes_and_ignored_fields(client):
     connection, manager = client
     response = connection.post(
-        "/measure", json={**REQUEST, "measuringMethod": {"ignored": True}}
+        "/measure", json={**REQUEST, "measuring_method": {"ignored": True}}
     )
     assert response.json() == envelope(
         ResponseCode.OK, "ok", {"id": "accepted"}

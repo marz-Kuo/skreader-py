@@ -83,7 +83,7 @@ def test_status_tracks_device_polls(instrument):
         "firmware": 27,
         "ring": None,
         "measuring": False,
-        "lastError": None,
+        "last_error": None,
     }
 
     def check_busy():
@@ -298,7 +298,7 @@ def test_missing_instrument_before_poll_reconnects_with_pending_jobs(worker):
     def check_missing():
         assert manager.result(job_id) == Outcome(JobState.PENDING)
         assert not manager.status()["connected"]
-        assert manager.status()["lastError"] == "device not connected"
+        assert manager.status()["last_error"] == "device not connected"
         instrument.cmd_get_device_info.assert_not_called()
         open_device.side_effect = connect
 
@@ -507,7 +507,7 @@ def test_cleanup_failure_is_visible_without_replacing_acquisition_error(worker):
         JobState.FAILED, error="unplugged", finished_at=100_000
     )
     assert (
-        manager.status()["lastError"]
+        manager.status()["last_error"]
         == "Device cleanup failed: cleanup failure"
     )
 
@@ -571,7 +571,7 @@ def test_unexpected_worker_failure_publishes_active_and_pending_errors(worker):
     first, second = manager.submit(CFG), manager.submit(CFG)
     instrument.acquire.side_effect = RuntimeError("bug")
     manager._run()
-    assert manager.status()["lastError"] == "device worker failed"
+    assert manager.status()["last_error"] == "device worker failed"
     assert not manager.status()["connected"]
     assert manager.result(first) == Outcome(
         JobState.FAILED, error="device worker failed", finished_at=100_000
@@ -580,7 +580,7 @@ def test_unexpected_worker_failure_publishes_active_and_pending_errors(worker):
         JobState.FAILED, error="device worker failed", finished_at=100_000
     )
     manager.stop()
-    assert manager.status()["lastError"] == "device worker failed"
+    assert manager.status()["last_error"] == "device worker failed"
 
 
 def test_failed_construction_leaves_manager_disconnected():
@@ -607,5 +607,5 @@ def test_thread_start_failure_keeps_original_error_and_reports_failure(
     with pytest.raises(RuntimeError, match="cannot start thread"):
         manager.start()
     manager.stop()
-    assert manager.status()["lastError"] == "device worker failed to start"
+    assert manager.status()["last_error"] == "device worker failed to start"
     assert not manager.status()["connected"]

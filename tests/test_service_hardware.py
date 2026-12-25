@@ -40,15 +40,15 @@ def current_settings():
         assert info.ring == SKF_STATUS_RING.LOW
         assert info.status in READY_STATUSES
         cfg = {
-            "measuringMode": 0,
-            "fieldOfView": 0,
-            "exposureTime": 0,
-            "shutterSpeed": 1,
+            "measuring_mode": 0,
+            "field_of_view": 0,
+            "exposure_time": 0,
+            "shutter_speed": 1,
         }
         if device.model_name == "C-7000":
             assert device.cmd_read_setting("MM") == 0
-            cfg["fieldOfView"] = device.cmd_read_setting("AG")
-            cfg["exposureTime"] = device.cmd_read_setting("AM")
+            cfg["field_of_view"] = device.cmd_read_setting("AG")
+            cfg["exposure_time"] = device.cmd_read_setting("AM")
         return identity, cfg
 
 
@@ -59,7 +59,7 @@ def check_http_measurement(client, cfg, identity):
     assert status["data"]["model"] == identity[0]
     assert status["data"]["firmware"] == identity[1]
     submitted = client.post(
-        "/measure", json={**cfg, "measuringMethod": {"ignored": True}}
+        "/measure", json={**cfg, "measuring_method": {"ignored": True}}
     ).json()
     assert submitted["code"] == 0
     job_id = submitted["data"]["id"]
@@ -68,16 +68,21 @@ def check_http_measurement(client, cfg, identity):
     )
     assert result["code"] == 0, result
     payload = result["data"]
-    assert payload["resultValid"] is True
+    assert payload["result_valid"] is True
     assert payload["firmware"] == str(identity[1])
     assert len(payload["ri"]) == 15
     assert len(payload["spec1nm"]) == 401
     assert len(payload["spec5nm"]) == 81
-    assert len(payload["hueBins"]) == 16
+    assert len(payload["hue_bins"]) == 16
     assert client.get(f"/measure/{job_id}").json() == result
     submitted = client.post(
         "/measure",
-        json={**cfg, "measuringMode": 1, "fieldOfView": 1, "exposureTime": 2},
+        json={
+            **cfg,
+            "measuring_mode": 1,
+            "field_of_view": 1,
+            "exposure_time": 2,
+        },
     ).json()
     outcome = wait_response(
         client,
