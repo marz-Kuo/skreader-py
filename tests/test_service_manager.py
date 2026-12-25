@@ -73,6 +73,37 @@ def run_worker(manager, steps=()):
     assert not pending
 
 
+def test_status_tracks_device_polls(instrument):
+    manager = DeviceManager()
+    with patch("skreader.service.manager.Device", return_value=instrument):
+        assert manager._connect()
+    assert manager.status() == {
+        "connected": True,
+        "model": "C-7000",
+        "firmware": 27,
+        "ring": None,
+        "measuring": False,
+        "last_error": None,
+    }
+
+    def check_busy():
+        assert manager.status()["ring"] == "LOW"
+        assert manager.status()["measuring"]
+
+    def check_idle():
+        assert manager.status()["ring"] == "CAL"
+        assert not manager.status()["measuring"]
+
+    replies = [b"ST\x01\x08\x40", b"ST\0\0\x20", b"RT0"]
+    with patch.object(
+        instrument, "run_cmd_or_error", side_effect=replies
+    ) as cmd:
+        run_worker(manager, [check_busy, check_idle])
+    assert [call.args[0] for call in cmd.call_args_list] == ["ST", "ST", "RT0"]
+    assert instrument.ring is None
+    assert not instrument.is_measuring
+
+
 def test_pending_published_before_job_can_run(worker):
     manager, instrument, clock = worker
     job_id = manager.submit(CFG)
@@ -215,6 +246,7 @@ def test_run_reconnects_and_processes_pending_jobs(
     replacement = MagicMock(spec=Device)
     replacement.model_name = "C-7000"
     replacement.fw_version = 26
+    replacement.ring = SKF_STATUS_RING.LOW
     replacement.cmd_get_device_info.return_value = DEVICE_INFO
 
     replacement.acquire.return_value = reading(10)
@@ -225,10 +257,13 @@ def test_run_reconnects_and_processes_pending_jobs(
             manager.submit(CFG)
         assert manager.status()["model"] is None
         assert manager.status()["firmware"] is None
+        assert manager.status()["ring"] is None
+        assert not manager.status()["measuring"]
 
     def check_reconnected():
         assert manager.status()["model"] == "C-7000"
         assert manager.status()["firmware"] == 26
+        assert manager.status()["ring"] == "LOW"
 
     steps = [check_disconnected, check_reconnected]
     if failure_stage == "poll":
@@ -263,7 +298,7 @@ def test_missing_instrument_before_poll_reconnects_with_pending_jobs(worker):
     def check_missing():
         assert manager.result(job_id) == Outcome(JobState.PENDING)
         assert not manager.status()["connected"]
-        assert manager.status()["lastError"] == "device not connected"
+        assert manager.status()["last_error"] == "device not connected"
         instrument.cmd_get_device_info.assert_not_called()
         open_device.side_effect = connect
 
@@ -472,7 +507,7 @@ def test_cleanup_failure_is_visible_without_replacing_acquisition_error(worker):
         JobState.FAILED, error="unplugged", finished_at=100_000
     )
     assert (
-        manager.status()["lastError"]
+        manager.status()["last_error"]
         == "Device cleanup failed: cleanup failure"
     )
 
@@ -525,7 +560,7 @@ def test_worker_owns_all_usb_operations_and_shutdown_joins():
     assert manager.result(job_id).state == JobState.SUCCEEDED
     assert len(set(owner_ids)) == 1
     assert owner_ids[0] != threading.get_ident()
-    assert not manager.status()["workerAlive"]
+    assert not manager.status()["connected"]
     open_device.assert_called_once_with()
     instrument.acquire.assert_called_once_with(CFG, DEVICE_INFO)
     instrument.close.assert_called_once()
@@ -536,7 +571,7 @@ def test_unexpected_worker_failure_publishes_active_and_pending_errors(worker):
     first, second = manager.submit(CFG), manager.submit(CFG)
     instrument.acquire.side_effect = RuntimeError("bug")
     manager._run()
-    assert manager.status()["lastError"] == "device worker failed"
+    assert manager.status()["last_error"] == "device worker failed"
     assert not manager.status()["connected"]
     assert manager.result(first) == Outcome(
         JobState.FAILED, error="device worker failed", finished_at=100_000
@@ -545,8 +580,7 @@ def test_unexpected_worker_failure_publishes_active_and_pending_errors(worker):
         JobState.FAILED, error="device worker failed", finished_at=100_000
     )
     manager.stop()
-    assert manager.status()["lastError"] == "device worker failed"
-    assert not manager.status()["workerAlive"]
+    assert manager.status()["last_error"] == "device worker failed"
 
 
 def test_failed_construction_leaves_manager_disconnected():
@@ -573,6 +607,5 @@ def test_thread_start_failure_keeps_original_error_and_reports_failure(
     with pytest.raises(RuntimeError, match="cannot start thread"):
         manager.start()
     manager.stop()
-    assert manager.status()["lastError"] == "device worker failed to start"
+    assert manager.status()["last_error"] == "device worker failed to start"
     assert not manager.status()["connected"]
-    assert not manager.status()["workerAlive"]

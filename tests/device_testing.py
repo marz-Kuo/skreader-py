@@ -15,10 +15,10 @@ from skreader.service.manager import JobState, Outcome
 
 EVIDENCE = Path(__file__).resolve().parents[1] / "doc" / "evidence"
 REQUEST = {
-    "measuringMode": 0,
-    "fieldOfView": 0,
-    "exposureTime": 0,
-    "shutterSpeed": 1,
+    "measuring_mode": 0,
+    "field_of_view": 0,
+    "exposure_time": 0,
+    "shutter_speed": 1,
 }
 DEVICE_INFO = DeviceInfo(
     SKF_STATUS_DEVICE.IDLE,

@@ -60,4 +60,4 @@ def test_occupied_port_stops_the_device_worker(tmp_path):
     assert checkpoint.exists(), process.stderr
     status = json.loads(checkpoint.read_text())
     assert status["connected"] is False
-    assert status["workerAlive"] is False
+    assert status["measuring"] is False

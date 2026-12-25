@@ -14,7 +14,7 @@ from skreader.testdata import ret_under_1
 @pytest.mark.parametrize("method", [None, 0, 1, True, "any", {}, []])
 def test_measuring_method_is_ignored(method):
     cfg = RequestConfig.parse(
-        {**REQUEST, "measuringMethod": method, "extra": 1}
+        {**REQUEST, "measuring_method": method, "extra": 1}
     )
     assert cfg == RequestConfig(0, 0, 0, 1)
     assert cfg.sdk_config().shutter_speed is None
@@ -22,17 +22,17 @@ def test_measuring_method_is_ignored(method):
 
 @pytest.mark.parametrize("invalid", [None, True, False, 0.0, "0", [], {}])
 def test_config_rejects_nonintegers(invalid):
-    with pytest.raises(ValueError, match="measuringMode"):
-        RequestConfig.parse({**REQUEST, "measuringMode": invalid})
+    with pytest.raises(ValueError, match="measuring_mode"):
+        RequestConfig.parse({**REQUEST, "measuring_mode": invalid})
 
 
 @pytest.mark.parametrize(
     "field, maximum",
     [
-        ("measuringMode", 2),
-        ("fieldOfView", 1),
-        ("exposureTime", 2),
-        ("shutterSpeed", 9),
+        ("measuring_mode", 2),
+        ("field_of_view", 1),
+        ("exposure_time", 2),
+        ("shutter_speed", 9),
     ],
 )
 def test_config_enforces_field_integer_ranges(field, maximum):
@@ -63,8 +63,8 @@ def test_captured_numeric_values():
         "ra": 93.1904296875,
         "rf": 93.01303100585938,
         "rg": 102.90036010742188,
-        "ssiT": 48.818260192871094,
-        "ssiD": 73.9568099975586,
+        "ssi_t": 48.818260192871094,
+        "ssi_d": 73.9568099975586,
         "tlci": 98.6311264038086,
         "ssi1": 0.0,
         "ssi2": 0.0,
@@ -77,17 +77,22 @@ def test_captured_numeric_values():
     assert payload["ring"] == "Ring: Low"
     assert payload["button"] == "No Button Pressed"
     assert payload["timestamp"] == 1234567890000
-    assert payload["resultValid"] is True
+    assert payload["result_valid"] is True
     assert payload["cci"] == -0.9495697021484375
-    assert payload["limFlag"] == 0
-    assert payload["hasSsi1"] is False
-    assert payload["hasSsi2"] is False
-    assert payload["hasTlmf"] is False
+    assert payload["lim_flag"] == 0
+    assert payload["has_ssi1"] is False
+    assert payload["has_ssi2"] is False
+    assert payload["has_tlmf"] is False
     assert len(payload["ri"]) == 15
     assert len(payload["spec1nm"]) == 401
     assert len(payload["spec5nm"]) == 81
-    assert len(payload["hueBins"]) == 16
-    assert set(payload["hueBins"][0]) == {"referX", "referY", "testX", "testY"}
+    assert len(payload["hue_bins"]) == 16
+    assert set(payload["hue_bins"][0]) == {
+        "refer_x",
+        "refer_y",
+        "test_x",
+        "test_y",
+    }
     json.dumps(payload, allow_nan=False)
 
 
@@ -106,7 +111,7 @@ def test_low_light_packet_values_survive_json():
         struct.unpack_from(">81f", ret_under_1, 428)
     )
     assert payload["ri"] == meas.ColorRenditionIndexes.Ri
-    assert payload["limFlag"] == 1
+    assert payload["lim_flag"] == 1
 
 
 @pytest.mark.parametrize(

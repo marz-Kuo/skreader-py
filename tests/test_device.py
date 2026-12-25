@@ -127,6 +127,8 @@ def test_ring_bits_ignore_button_and_reserved_bit(instrument, ring):
     ):
         info = instrument.cmd_get_device_info()
     assert info.ring == ring
+    info.ring = SKF_STATUS_RING.LOW
+    assert instrument.ring == ring
     assert info.button == SKF_STATUS_BUTTON.MENU
 
 

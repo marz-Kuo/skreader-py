@@ -143,8 +143,8 @@ Preserve field offsets and byte order when changing [measurement.py](../skreader
 Both result packets are required for an acquisition; invalid extended results fail the whole readout.
 
 Decoded values must be finite. SDK and JSON readings preserve their decoded precision without
-display rounding or range clipping. `limFlag` is `1` below 100 lux, `2` above 200000 lux, and `0`
-otherwise; it does not replace readings. `hasSsi1`, `hasSsi2`, and `hasTlmf` indicate reference
+display rounding or range clipping. `lim_flag` is `1` below 100 lux, `2` above 200000 lux, and `0`
+otherwise; it does not replace readings. `has_ssi1`, `has_ssi2`, and `has_tlmf` indicate reference
 availability while retaining the numeric values present in the packet.
 
 ## Binary capture files

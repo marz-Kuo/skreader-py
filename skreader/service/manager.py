@@ -133,9 +133,8 @@ class DeviceManager:
     def status(self) -> dict[str, Any]:
         with self._lock:
             instrument = self._instrument
+            ring = instrument.ring if instrument is not None else None
             return {
-                "workerAlive": self._thread is not None
-                and self._thread.is_alive(),
                 "connected": self._connected,
                 "model": (
                     instrument.model_name if instrument is not None else None
@@ -143,9 +142,9 @@ class DeviceManager:
                 "firmware": (
                     instrument.fw_version if instrument is not None else None
                 ),
-                "pending": len(self._queue),
-                "buttonRunning": self._button_running,
-                "lastError": self._last_error,
+                "ring": ring.name if ring is not None else None,
+                "measuring": instrument is not None and instrument.is_measuring,
+                "last_error": self._last_error,
             }
 
     def _expire(self) -> None:

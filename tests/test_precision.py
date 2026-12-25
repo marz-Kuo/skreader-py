@@ -16,24 +16,24 @@ NR_FIELDS = {
     "lux": (">f", 271),
     "fc": (">f", 276),
     "cct": (">f", 50),
-    "deltaUv": (">f", 55),
-    "xyzX": (">d", 281),
-    "xyzY": (">d", 290),
-    "xyzZ": (">d", 299),
-    "xyX": (">f", 308),
-    "xyY": (">f", 313),
-    "uPrime": (">f", 328),
-    "vPrime": (">f", 333),
-    "dominantWavelength": (">f", 338),
-    "excitationPurity": (">f", 343),
+    "delta_uv": (">f", 55),
+    "xyz_x": (">d", 281),
+    "xyz_y": (">d", 290),
+    "xyz_z": (">d", 299),
+    "xy_x": (">f", 308),
+    "xy_y": (">f", 313),
+    "u_prime": (">f", 328),
+    "v_prime": (">f", 333),
+    "dominant_wavelength": (">f", 338),
+    "excitation_purity": (">f", 343),
     "ra": (">f", 348),
     "ppfd": (">f", 2376),
 }
 NE_FIELDS = {
     "rf": 5,
     "rg": 10,
-    "ssiT": 335,
-    "ssiD": 340,
+    "ssi_t": 335,
+    "ssi_d": 340,
     "ssi1": 347,
     "ssi2": 354,
     "tlci": 359,
@@ -69,16 +69,16 @@ def assert_base_scalars(nr, meas):
         "lux": meas.Illuminance.Lux,
         "fc": meas.Illuminance.FootCandle,
         "cct": meas.ColorTemperature.Tcp,
-        "deltaUv": meas.ColorTemperature.Delta_uv,
-        "xyzX": meas.Tristimulus.X,
-        "xyzY": meas.Tristimulus.Y,
-        "xyzZ": meas.Tristimulus.Z,
-        "xyX": meas.CIE1931.x,
-        "xyY": meas.CIE1931.y,
-        "uPrime": meas.CIE1976.ud,
-        "vPrime": meas.CIE1976.vd,
-        "dominantWavelength": meas.DWL.Wavelength,
-        "excitationPurity": meas.DWL.ExcitationPurity,
+        "delta_uv": meas.ColorTemperature.Delta_uv,
+        "xyz_x": meas.Tristimulus.X,
+        "xyz_y": meas.Tristimulus.Y,
+        "xyz_z": meas.Tristimulus.Z,
+        "xy_x": meas.CIE1931.x,
+        "xy_y": meas.CIE1931.y,
+        "u_prime": meas.CIE1976.ud,
+        "v_prime": meas.CIE1976.vd,
+        "dominant_wavelength": meas.DWL.Wavelength,
+        "excitation_purity": meas.DWL.ExcitationPurity,
         "ra": meas.ColorRenditionIndexes.Ra,
         "ppfd": meas.PPFD,
     }
@@ -88,8 +88,8 @@ def assert_base_scalars(nr, meas):
         json.dumps(measurement_json(captured_outcome(meas)), allow_nan=False)
     )
     assert {name: payload[name] for name in expected} == expected
-    expected_z = 1.0 - expected["xyX"] - expected["xyY"]
-    assert meas.CIE1931.z == payload["xyZ"] == expected_z
+    expected_z = 1.0 - expected["xy_x"] - expected["xy_y"]
+    assert meas.CIE1931.z == payload["xy_z"] == expected_z
 
 
 def assert_extended_scalars(ne, meas):
@@ -100,8 +100,8 @@ def assert_extended_scalars(ne, meas):
     sdk_values = {
         "rf": meas.Extended.rf,
         "rg": meas.Extended.rg,
-        "ssiT": meas.Extended.ssi_t,
-        "ssiD": meas.Extended.ssi_d,
+        "ssi_t": meas.Extended.ssi_t,
+        "ssi_d": meas.Extended.ssi_d,
         "ssi1": meas.Extended.ssi_1,
         "ssi2": meas.Extended.ssi_2,
         "tlci": meas.Extended.tlci,
@@ -130,7 +130,7 @@ def assert_arrays(nr, ne, meas):
     assert payload["spec5nm"] == spec5nm
     assert (
         meas.PeakWavelength
-        == payload["peakWavelength"]
+        == payload["peak_wavelength"]
         == 380 + spec1nm.index(max(spec1nm))
     )
     for index, hue in enumerate(meas.Extended.hue_bins):
@@ -139,8 +139,8 @@ def assert_arrays(nr, ne, meas):
             for i in range(4)
         )
         assert (hue.refer_x, hue.refer_y, hue.test_x, hue.test_y) == expected
-        assert payload["hueBins"][index] == dict(
-            zip(("referX", "referY", "testX", "testY"), expected)
+        assert payload["hue_bins"][index] == dict(
+            zip(("refer_x", "refer_y", "test_x", "test_y"), expected)
         )
 
 
@@ -169,9 +169,9 @@ def test_reference_values_preserve_wire_precision(readout, has_reference):
     )
     assert {name: payload[name] for name in expected} == expected
     assert (
-        payload["hasSsi1"]
-        == payload["hasSsi2"]
-        == payload["hasTlmf"]
+        payload["has_ssi1"]
+        == payload["has_ssi2"]
+        == payload["has_tlmf"]
         == has_reference
     )
 
@@ -201,17 +201,17 @@ def test_illuminance_flags_do_not_replace_values(readout, lux):
     "field, value",
     [
         ("cct", 120000.25),
-        ("deltaUv", 0.25),
+        ("delta_uv", 0.25),
         ("fc", 20000.125),
-        ("xyzX", -1.23456789012345),
-        ("xyzY", 1000000.123456789),
-        ("xyzZ", -2.34567890123456),
-        ("xyX", 1.25),
-        ("xyY", -0.25),
-        ("uPrime", 1.5),
-        ("vPrime", -0.5),
-        ("dominantWavelength", -900.25),
-        ("excitationPurity", 110.125),
+        ("xyz_x", -1.23456789012345),
+        ("xyz_y", 1000000.123456789),
+        ("xyz_z", -2.34567890123456),
+        ("xy_x", 1.25),
+        ("xy_y", -0.25),
+        ("u_prime", 1.5),
+        ("v_prime", -0.5),
+        ("dominant_wavelength", -900.25),
+        ("excitation_purity", 110.125),
         ("ra", -150.25),
         ("ppfd", 12000.25),
     ],

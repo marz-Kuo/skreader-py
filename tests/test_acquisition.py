@@ -28,6 +28,27 @@ def session(mock_device):
     return mock_device
 
 
+@pytest.mark.parametrize("cfg", [None, MeasConfig()])
+def test_acquisition_status(instrument, cfg):
+    instrument.model_name = "C-800"
+
+    replies = [b"RM0", b"ST\x01\x08\x40", b"ST\x08\0\x60"]
+    states = []
+
+    def record_state(delay):
+        states.append(instrument.is_measuring)
+
+    with (
+        patch.object(instrument, "run_cmd_or_error", side_effect=replies),
+        patch.object(instrument, "cmd_get_measuring_result"),
+        patch("skreader.device.time.sleep", side_effect=record_state),
+    ):
+        instrument.acquire(cfg, DEVICE_INFO)
+    assert states == [False, True]
+    assert instrument.ring == SKF_STATUS_RING.HIGH
+    assert not instrument.is_measuring
+
+
 @pytest.mark.parametrize("model", ["C-7000", "C-800"])
 def test_configured_acquisition_starts_and_reads(session, model):
     session.model_name = model
